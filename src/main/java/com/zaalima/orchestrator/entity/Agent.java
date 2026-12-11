@@ -1,16 +1,19 @@
 
 package com.zaalima.orchestrator.entity;
 
+import com.zaalima.orchestrator.enums.AgentStatus;
+
 public class Agent {
 
     private String agentId;
     private String agentName;
-    private String status;
+    private AgentStatus status;
     private String endpoint;
 
     // Constructor
     public Agent(String agentId, String agentName,
-                 String status, String endpoint) {
+                 AgentStatus status, String endpoint) {
+
         this.agentId = agentId;
         this.agentName = agentName;
         this.status = status;
@@ -26,7 +29,7 @@ public class Agent {
         return agentName;
     }
 
-    public String getStatus() {
+    public AgentStatus getStatus() {
         return status;
     }
 
@@ -43,7 +46,7 @@ public class Agent {
         this.agentName = agentName;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(AgentStatus status) {
         this.status = status;
     }
 
