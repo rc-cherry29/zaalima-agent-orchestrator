@@ -5,6 +5,8 @@ import com.zaalima.orchestrator.dto.AgentDTO;
 import com.zaalima.orchestrator.entity.Agent;
 import com.zaalima.orchestrator.service.AgentService;
 
+import jakarta.validation.Valid;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -25,18 +27,17 @@ public class AgentController {
     // Register a new agent
     @PostMapping
     public ResponseEntity<Agent> registerAgent(
-            @RequestBody AgentDTO agentDTO) {
+            @Valid @RequestBody AgentDTO agentDTO) {
 
         Agent registeredAgent =
                 agentService.registerAgent(agentDTO);
 
-        return new ResponseEntity<>(
-                registeredAgent,
-                HttpStatus.CREATED
-        );
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(registeredAgent);
     }
 
-    // Get agent by ID
+    // Get agent using Agent ID
     @GetMapping("/{agentId}")
     public ResponseEntity<Agent> getAgentById(
             @PathVariable String agentId) {
@@ -46,12 +47,13 @@ public class AgentController {
         return ResponseEntity.ok(agent);
     }
 
-    // Get all agents
+    // Get all registered agents
     @GetMapping
     public ResponseEntity<Map<String, Agent>> getAllAgents() {
 
-        return ResponseEntity.ok(
-                agentService.getAllAgents()
-        );
+        Map<String, Agent> agents =
+                agentService.getAllAgents();
+
+        return ResponseEntity.ok(agents);
     }
 }

@@ -4,6 +4,8 @@ package com.zaalima.orchestrator.service;
 import com.zaalima.orchestrator.dto.AgentDTO;
 import com.zaalima.orchestrator.entity.Agent;
 import com.zaalima.orchestrator.enums.AgentStatus;
+import com.zaalima.orchestrator.exception.AgentAlreadyExistsException;
+import com.zaalima.orchestrator.exception.AgentNotFoundException;
 import com.zaalima.orchestrator.repository.AgentRepository;
 
 import org.springframework.stereotype.Service;
@@ -15,7 +17,6 @@ public class AgentService {
 
     private final AgentRepository agentRepository;
 
-    // Constructor injection
     public AgentService(AgentRepository agentRepository) {
         this.agentRepository = agentRepository;
     }
@@ -24,7 +25,7 @@ public class AgentService {
     public Agent registerAgent(AgentDTO agentDTO) {
 
         if (agentRepository.existsById(agentDTO.getAgentId())) {
-            throw new IllegalArgumentException(
+            throw new AgentAlreadyExistsException(
                     "Agent already exists with ID: "
                             + agentDTO.getAgentId()
             );
@@ -46,7 +47,7 @@ public class AgentService {
         Agent agent = agentRepository.findById(agentId);
 
         if (agent == null) {
-            throw new IllegalArgumentException(
+            throw new AgentNotFoundException(
                     "Agent not found with ID: " + agentId
             );
         }
@@ -54,7 +55,7 @@ public class AgentService {
         return agent;
     }
 
-    // Get all agents
+    // Get all registered agents
     public Map<String, Agent> getAllAgents() {
         return agentRepository.findAll();
     }

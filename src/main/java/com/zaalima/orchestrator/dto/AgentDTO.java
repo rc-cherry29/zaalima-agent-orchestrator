@@ -1,10 +1,17 @@
 
 package com.zaalima.orchestrator.dto;
 
+import jakarta.validation.constraints.NotBlank;
+
 public class AgentDTO {
 
+    @NotBlank(message = "Agent ID cannot be empty")
     private String agentId;
+
+    @NotBlank(message = "Agent name cannot be empty")
     private String agentName;
+
+    @NotBlank(message = "Agent endpoint cannot be empty")
     private String endpoint;
 
     // Default constructor

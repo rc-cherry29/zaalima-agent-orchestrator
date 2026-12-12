@@ -3,32 +3,75 @@ package com.zaalima.orchestrator.exception;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Map<String, Object>> handleIllegalArgument(
-            IllegalArgumentException exception) {
+    // Handle validation errors
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<Map<String, Object>> handleValidationErrors(
+            MethodArgumentNotValidException exception) {
 
-        HttpStatus status = exception.getMessage() != null
-                && exception.getMessage().startsWith(
-                "Agent already exists with ID:")
-                ? HttpStatus.CONFLICT
-                : HttpStatus.NOT_FOUND;
+        Map<String, String> fieldErrors = new LinkedHashMap<>();
 
-        Map<String, Object> errorResponse = Map.of(
-                "timestamp", LocalDateTime.now().toString(),
-                "status", status.value(),
-                "error", status.getReasonPhrase(),
-                "message", exception.getMessage()
-        );
+        exception.getBindingResult().getFieldErrors()
+                .forEach(error ->
+                        fieldErrors.put(
+                                error.getField(),
+                                error.getDefaultMessage()
+                        )
+                );
 
-        return ResponseEntity.status(status).body(errorResponse);
+        Map<String, Object> errorResponse = new LinkedHashMap<>();
+
+        errorResponse.put("timestamp", LocalDateTime.now().toString());
+        errorResponse.put("status", HttpStatus.BAD_REQUEST.value());
+        errorResponse.put("error", "Validation Failed");
+        errorResponse.put("messages", fieldErrors);
+
+        return ResponseEntity
+                .status(HttpStatus.BAD_REQUEST)
+                .body(errorResponse);
+    }
+
+    // Handle duplicate agent registration
+    @ExceptionHandler(AgentAlreadyExistsException.class)
+    public ResponseEntity<Map<String, Object>> handleAgentAlreadyExists(
+            AgentAlreadyExistsException exception) {
+
+        Map<String, Object> errorResponse = new LinkedHashMap<>();
+
+        errorResponse.put("timestamp", LocalDateTime.now().toString());
+        errorResponse.put("status", HttpStatus.CONFLICT.value());
+        errorResponse.put("error", "Conflict");
+        errorResponse.put("message", exception.getMessage());
+
+        return ResponseEntity
+                .status(HttpStatus.CONFLICT)
+                .body(errorResponse);
+    }
+
+    // Handle agent not found
+    @ExceptionHandler(AgentNotFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleAgentNotFound(
+            AgentNotFoundException exception) {
+
+        Map<String, Object> errorResponse = new LinkedHashMap<>();
+
+        errorResponse.put("timestamp", LocalDateTime.now().toString());
+        errorResponse.put("status", HttpStatus.NOT_FOUND.value());
+        errorResponse.put("error", "Not Found");
+        errorResponse.put("message", exception.getMessage());
+
+        return ResponseEntity
+                .status(HttpStatus.NOT_FOUND)
+                .body(errorResponse);
     }
 }
