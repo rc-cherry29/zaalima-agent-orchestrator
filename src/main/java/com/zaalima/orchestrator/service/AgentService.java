@@ -8,17 +8,26 @@ import com.zaalima.orchestrator.exception.AgentAlreadyExistsException;
 import com.zaalima.orchestrator.exception.AgentNotFoundException;
 import com.zaalima.orchestrator.repository.AgentRepository;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
 
 @Service
 public class AgentService {
 
     private final AgentRepository agentRepository;
+    private final ExecutorService virtualThreadExecutor;
 
-    public AgentService(AgentRepository agentRepository) {
+    public AgentService(
+            AgentRepository agentRepository,
+            @Qualifier("virtualThreadExecutor")
+            ExecutorService virtualThreadExecutor) {
+
         this.agentRepository = agentRepository;
+        this.virtualThreadExecutor = virtualThreadExecutor;
     }
 
     // Register a new agent
@@ -58,5 +67,40 @@ public class AgentService {
     // Get all registered agents
     public Map<String, Agent> getAllAgents() {
         return agentRepository.findAll();
+    }
+
+    // Execute an agent task using a virtual thread
+    public CompletableFuture<String> executeTask(
+            String agentId,
+            String taskDescription) {
+
+        Agent agent = getAgentById(agentId);
+
+        return CompletableFuture.supplyAsync(() -> {
+
+            System.out.println(
+                    "Agent " + agent.getAgentName()
+                            + " started task: " + taskDescription
+            );
+
+            System.out.println(
+                    "Executing on virtual thread: "
+                            + Thread.currentThread().isVirtual()
+            );
+
+            try {
+                Thread.sleep(3000);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                throw new RuntimeException(
+                        "Agent task was interrupted",
+                        exception
+                );
+            }
+
+            return "Agent " + agent.getAgentName()
+                    + " completed task: " + taskDescription;
+
+        }, virtualThreadExecutor);
     }
 }
