@@ -34,30 +34,65 @@ public class AgentTask {
     }
 
     // Atomically mark task as running
-    public synchronized void markRunning() {
+    public synchronized boolean markRunning() {
+
+        if (status != TaskStatus.QUEUED) {
+            return false;
+        }
+
         this.status = TaskStatus.RUNNING;
+        return true;
     }
 
     // Atomically mark task as completed
-    public synchronized void markCompleted(
+    public synchronized boolean markCompleted(
             String result,
             LocalDateTime completedAt) {
+
+        if (status != TaskStatus.RUNNING) {
+            return false;
+        }
 
         this.result = result;
         this.errorMessage = null;
         this.status = TaskStatus.COMPLETED;
         this.completedAt = completedAt;
+
+        return true;
     }
 
     // Atomically mark task as failed
-    public synchronized void markFailed(
+    public synchronized boolean markFailed(
             String errorMessage,
             LocalDateTime completedAt) {
+
+        if (status != TaskStatus.RUNNING) {
+            return false;
+        }
 
         this.errorMessage = errorMessage;
         this.result = null;
         this.status = TaskStatus.FAILED;
         this.completedAt = completedAt;
+
+        return true;
+    }
+
+    public synchronized boolean markCancelled(
+            LocalDateTime completedAt) {
+
+        if (status == TaskStatus.COMPLETED
+                || status == TaskStatus.FAILED
+                || status == TaskStatus.CANCELLED) {
+            return false;
+        }
+
+        this.result = null;
+        this.errorMessage = "Task was cancelled";
+        this.status = TaskStatus.CANCELLED;
+        this.completedAt = completedAt;
+
+        return true;
     }
 
     // Getters

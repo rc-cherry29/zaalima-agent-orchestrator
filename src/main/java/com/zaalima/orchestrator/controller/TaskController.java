@@ -21,6 +21,7 @@ public class TaskController {
         this.taskExecutionService = taskExecutionService;
     }
 
+
     @PostMapping("/{agentId}/tasks")
     public ResponseEntity<AgentTask> submitTask(
             @PathVariable String agentId,
@@ -28,12 +29,11 @@ public class TaskController {
 
         AgentTask task = taskExecutionService.submitTask(
                 agentId,
-                request.getTaskDescription()
+                request.getTaskDescription(),
+                request.getExecutionDurationSeconds()
         );
 
-        return ResponseEntity
-                .status(HttpStatus.ACCEPTED)
-                .body(task);
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(task);
     }
 
     @GetMapping("/tasks/{taskId}")
@@ -43,5 +43,19 @@ public class TaskController {
         AgentTask task = taskExecutionService.getTaskById(taskId);
 
         return ResponseEntity.ok(task);
+    }
+
+    @DeleteMapping("/tasks/{taskId}")
+    public ResponseEntity<String> cancelTask(
+            @PathVariable String taskId) {
+
+        boolean cancelled = taskExecutionService.cancelTask(taskId);
+
+        if (cancelled) {
+            return ResponseEntity.ok("Task cancelled successfully");
+        }
+
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body("Task cannot be cancelled. It may already be completed or cancelled.");
     }
 }
