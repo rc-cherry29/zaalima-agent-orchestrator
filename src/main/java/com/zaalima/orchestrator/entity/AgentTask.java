@@ -78,21 +78,23 @@ public class AgentTask {
         return true;
     }
 
-    public synchronized boolean markCancelled(
+    public synchronized TaskStatus cancelAndGetPreviousStatus(
             LocalDateTime completedAt) {
 
         if (status == TaskStatus.COMPLETED
                 || status == TaskStatus.FAILED
                 || status == TaskStatus.CANCELLED) {
-            return false;
+            return null;
         }
+
+        TaskStatus previousStatus = status;
 
         this.result = null;
         this.errorMessage = "Task was cancelled";
         this.status = TaskStatus.CANCELLED;
         this.completedAt = completedAt;
 
-        return true;
+        return previousStatus;
     }
 
     // Getters

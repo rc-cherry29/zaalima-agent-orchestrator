@@ -10,7 +10,9 @@ import com.zaalima.orchestrator.repository.AgentRepository;
 import com.zaalima.orchestrator.repository.TaskRepository;
 
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.Map;
@@ -19,6 +21,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 public class TaskExecutionService {
@@ -26,19 +30,24 @@ public class TaskExecutionService {
     private final AgentRepository agentRepository;
     private final TaskRepository taskRepository;
     private final ExecutorService virtualThreadExecutor;
+    private final Semaphore taskSemaphore;
 
     private final Map<String, Future<?>> taskFutures =
             new ConcurrentHashMap<>();
 
+    private final Map<String, Runnable> permitReleasers =
+            new ConcurrentHashMap<>();
     public TaskExecutionService(
             AgentRepository agentRepository,
             TaskRepository taskRepository,
             @Qualifier("virtualThreadExecutor")
-            ExecutorService virtualThreadExecutor) {
+            ExecutorService virtualThreadExecutor,
+            Semaphore taskSemaphore) {
 
         this.agentRepository = agentRepository;
         this.taskRepository = taskRepository;
         this.virtualThreadExecutor = virtualThreadExecutor;
+        this.taskSemaphore = taskSemaphore;
     }
 
     // Backward-compatible submission method
@@ -49,7 +58,7 @@ public class TaskExecutionService {
         return submitTask(agentId, taskDescription, 5);
     }
 
-    // Submit task with configurable execution duration
+    // Submit task with concurrency control
     public AgentTask submitTask(
             String agentId,
             String taskDescription,
@@ -63,6 +72,14 @@ public class TaskExecutionService {
             );
         }
 
+        // Reject immediately if no concurrency permit is available
+        if (!taskSemaphore.tryAcquire()) {
+            throw new ResponseStatusException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "Maximum concurrent task limit reached. Try again later."
+            );
+        }
+
         String taskId = UUID.randomUUID().toString();
 
         AgentTask task = new AgentTask(
@@ -73,24 +90,46 @@ public class TaskExecutionService {
                 LocalDateTime.now()
         );
 
-        taskRepository.save(task);
+        // Ensure the permit is released only once
+        AtomicBoolean permitReleased = new AtomicBoolean(false);
 
-        FutureTask<Void> futureTask = new FutureTask<>(() -> {
-
-            try {
-                executeTask(task, agent, executionDurationSeconds);
-            } finally {
-                taskFutures.remove(taskId);
+        Runnable releasePermit = () -> {
+            if (permitReleased.compareAndSet(false, true)) {
+                taskSemaphore.release();
             }
+        };
+        permitReleasers.put(taskId, releasePermit);
 
-            return null;
-        });
+        try {
+            taskRepository.save(task);
 
-        taskFutures.put(taskId, futureTask);
+            FutureTask<Void> futureTask = new FutureTask<>(() -> {
+                try {
+                    executeTask(
+                            task,
+                            agent,
+                            executionDurationSeconds
+                    );
+                } finally {
+                    taskFutures.remove(taskId);
+                    permitReleasers.remove(taskId);
+                    releasePermit.run();
+                }
 
-        virtualThreadExecutor.execute(futureTask);
+                return null;
+            });
 
-        return task;
+            taskFutures.put(taskId, futureTask);
+
+            virtualThreadExecutor.execute(futureTask);
+
+            return task;
+
+        } catch (RuntimeException exception) {
+            taskFutures.remove(taskId);
+            releasePermit.run();
+            throw exception;
+        }
     }
 
     // Execute task in a virtual thread
@@ -102,7 +141,6 @@ public class TaskExecutionService {
         long startTime = System.currentTimeMillis();
 
         try {
-
             if (!task.markRunning()) {
                 return;
             }
@@ -110,12 +148,11 @@ public class TaskExecutionService {
             System.out.println("\n========== TASK STARTED ==========");
             System.out.println("Task ID: " + task.getTaskId());
             System.out.println("Agent: " + agent.getAgentName());
-            System.out.println("Start Time: " + LocalDateTime.now());
-            System.out.println("Execution Duration: "
-                    + executionDurationSeconds + " seconds");
             System.out.println("Thread: " + Thread.currentThread());
-            System.out.println("Is Virtual Thread: "
-                    + Thread.currentThread().isVirtual());
+            System.out.println(
+                    "Is Virtual Thread: "
+                            + Thread.currentThread().isVirtual()
+            );
 
             Thread.sleep(executionDurationSeconds * 1000L);
 
@@ -127,9 +164,12 @@ public class TaskExecutionService {
 
             long endTime = System.currentTimeMillis();
 
-            System.out.println("Execution Duration: "
-                    + (endTime - startTime) + " ms");
-            System.out.println("========== TASK COMPLETED ==========\n");
+            System.out.println(
+                    "Execution Duration: "
+                            + (endTime - startTime) + " ms"
+            );
+
+            System.out.println("========== TASK COMPLETED ==========");
 
         } catch (InterruptedException exception) {
 
@@ -165,30 +205,26 @@ public class TaskExecutionService {
 
         AgentTask task = getTaskById(taskId);
 
-        System.out.println("========== CANCELLATION REQUEST ==========");
-        System.out.println("Task ID: " + taskId);
-        System.out.println("Current Status: " + task.getStatus());
-
         Future<?> future = taskFutures.get(taskId);
 
-        System.out.println("Future Found: " + (future != null));
-
         if (future == null) {
-            System.out.println("Cancellation failed: Future not found");
             return false;
         }
 
-        boolean cancelled = task.markCancelled(LocalDateTime.now());
+        TaskStatus previousStatus =
+                task.cancelAndGetPreviousStatus(LocalDateTime.now());
 
-        System.out.println("Status Update Successful: " + cancelled);
-
-        if (!cancelled) {
+        if (previousStatus == null) {
             return false;
         }
 
-        boolean interrupted = future.cancel(true);
+        future.cancel(true);
 
-        System.out.println("Future Interrupt Requested: " + interrupted);
+        Runnable releasePermit = permitReleasers.remove(taskId);
+
+        if (releasePermit != null) {
+            releasePermit.run();
+        }
 
         taskFutures.remove(taskId, future);
 
