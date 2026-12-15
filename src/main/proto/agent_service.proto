@@ -1,0 +1,35 @@
+
+syntax = "proto3";
+
+package agent;
+
+option java_multiple_files = true;
+option java_package = "com.zaalima.orchestrator.grpc";
+option java_outer_classname = "AgentServiceProto";
+
+service AgentService {
+
+  rpc RegisterAgent (AgentRegistrationRequest)
+      returns (AgentRegistrationResponse);
+
+}
+
+message AgentRegistrationRequest {
+
+  string agent_id = 1;
+
+  string agent_name = 2;
+
+  string endpoint = 3;
+
+}
+
+message AgentRegistrationResponse {
+
+  string agent_id = 1;
+
+  string message = 2;
+
+  bool success = 3;
+
+}
