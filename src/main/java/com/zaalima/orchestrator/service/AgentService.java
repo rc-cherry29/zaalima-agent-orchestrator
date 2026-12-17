@@ -6,6 +6,7 @@ import com.zaalima.orchestrator.entity.Agent;
 import com.zaalima.orchestrator.enums.AgentStatus;
 import com.zaalima.orchestrator.exception.AgentAlreadyExistsException;
 import com.zaalima.orchestrator.exception.AgentNotFoundException;
+import com.zaalima.orchestrator.messaging.AgentEventPublisher;
 import com.zaalima.orchestrator.repository.AgentRepository;
 
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -20,14 +21,17 @@ public class AgentService {
 
     private final AgentRepository agentRepository;
     private final ExecutorService virtualThreadExecutor;
+    private final AgentEventPublisher agentEventPublisher;
 
     public AgentService(
             AgentRepository agentRepository,
             @Qualifier("virtualThreadExecutor")
-            ExecutorService virtualThreadExecutor) {
+            ExecutorService virtualThreadExecutor,
+            AgentEventPublisher agentEventPublisher) {
 
         this.agentRepository = agentRepository;
         this.virtualThreadExecutor = virtualThreadExecutor;
+        this.agentEventPublisher = agentEventPublisher;
     }
 
     // Register a new agent
@@ -47,7 +51,16 @@ public class AgentService {
                 agentDTO.getEndpoint()
         );
 
-        return agentRepository.save(agent);
+        Agent savedAgent = agentRepository.save(agent);
+
+        // Publish registration event to Redis
+        agentEventPublisher.publishAgentRegistered(
+                savedAgent.getAgentId(),
+                savedAgent.getAgentName(),
+                savedAgent.getEndpoint()
+        );
+
+        return savedAgent;
     }
 
     // Get an agent by ID

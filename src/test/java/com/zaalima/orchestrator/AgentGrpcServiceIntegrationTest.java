@@ -4,22 +4,19 @@ package com.zaalima.orchestrator;
 import com.zaalima.orchestrator.grpc.AgentRegistrationRequest;
 import com.zaalima.orchestrator.grpc.AgentRegistrationResponse;
 import com.zaalima.orchestrator.grpc.AgentServiceGrpc;
+import com.zaalima.orchestrator.messaging.AgentEventPublisher;
 import com.zaalima.orchestrator.repository.AgentRepository;
 
 import io.grpc.CallCredentials;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
 import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
-
 import io.grpc.CallCredentials.RequestInfo;
 import io.grpc.CallCredentials.MetadataApplier;
 
 import java.util.concurrent.Executor;
-
-import io.grpc.ManagedChannel;
-import io.grpc.ManagedChannelBuilder;
-import io.grpc.Status;
-import io.grpc.StatusRuntimeException;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -27,13 +24,15 @@ import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
-                "app.security.api-token=Zaalima-Change-This-To-A-Long-Random-Secret"
+                "app.security.api-token=Zaalima-Change-This-To-A-Long-Random-Secret",
+                "app.redis.listener.enabled=false"
         }
 )
 class AgentGrpcServiceIntegrationTest {
@@ -42,13 +41,16 @@ class AgentGrpcServiceIntegrationTest {
 
     private static AgentServiceGrpc.AgentServiceBlockingStub blockingStub;
 
-    @Autowired
-    private AgentRepository agentRepository;
-
     private static AgentServiceGrpc.AgentServiceBlockingStub unauthenticatedStub;
 
     private static final String TEST_TOKEN =
             "Zaalima-Change-This-To-A-Long-Random-Secret";
+
+    @Autowired
+    private AgentRepository agentRepository;
+
+    @MockitoBean
+    private AgentEventPublisher agentEventPublisher;
 
     private static CallCredentials testCredentials(String token) {
         return new CallCredentials() {
@@ -76,6 +78,7 @@ class AgentGrpcServiceIntegrationTest {
 
     @BeforeAll
     static void setUp() {
+
         channel = ManagedChannelBuilder
                 .forAddress("localhost", 9090)
                 .usePlaintext()
@@ -87,64 +90,6 @@ class AgentGrpcServiceIntegrationTest {
 
         unauthenticatedStub =
                 AgentServiceGrpc.newBlockingStub(channel);
-    }
-
-    @Test
-    void shouldRejectInvalidGrpcToken() {
-
-        AgentServiceGrpc.AgentServiceBlockingStub invalidStub =
-                AgentServiceGrpc.newBlockingStub(channel)
-                        .withCallCredentials(
-                                testCredentials("incorrect-token")
-                        );
-
-        AgentRegistrationRequest request =
-                AgentRegistrationRequest.newBuilder()
-                        .setAgentId("GRPC_INVALID_TOKEN_001")
-                        .setAgentName("InvalidTokenAgent")
-                        .setEndpoint("http://localhost:9005")
-                        .build();
-
-        StatusRuntimeException exception =
-                assertThrows(
-                        StatusRuntimeException.class,
-                        () -> invalidStub.registerAgent(request)
-                );
-
-        assertEquals(
-                Status.Code.UNAUTHENTICATED,
-                exception.getStatus().getCode()
-        );
-
-        assertNull(
-                agentRepository.findById("GRPC_INVALID_TOKEN_001")
-        );
-    }
-
-    @Test
-    void shouldRejectUnauthenticatedGrpcRequest() {
-
-        AgentRegistrationRequest request =
-                AgentRegistrationRequest.newBuilder()
-                        .setAgentId("GRPC_UNAUTHORIZED_001")
-                        .setAgentName("UnauthorizedAgent")
-                        .setEndpoint("http://localhost:9004")
-                        .build();
-
-        StatusRuntimeException exception =
-                assertThrows(
-                        StatusRuntimeException.class,
-                        () -> unauthenticatedStub.registerAgent(request)
-                );
-
-        assertEquals(
-                Status.Code.UNAUTHENTICATED,
-                exception.getStatus().getCode()
-        );
-
-        assertNull(
-                agentRepository.findById("GRPC_UNAUTHORIZED_001")
-        );
     }
 
     @AfterAll
@@ -219,6 +164,64 @@ class AgentGrpcServiceIntegrationTest {
         assertEquals(
                 Status.Code.INVALID_ARGUMENT,
                 exception.getStatus().getCode()
+        );
+    }
+
+    @Test
+    void shouldRejectUnauthenticatedGrpcRequest() {
+
+        AgentRegistrationRequest request =
+                AgentRegistrationRequest.newBuilder()
+                        .setAgentId("GRPC_UNAUTHORIZED_001")
+                        .setAgentName("UnauthorizedAgent")
+                        .setEndpoint("http://localhost:9004")
+                        .build();
+
+        StatusRuntimeException exception =
+                assertThrows(
+                        StatusRuntimeException.class,
+                        () -> unauthenticatedStub.registerAgent(request)
+                );
+
+        assertEquals(
+                Status.Code.UNAUTHENTICATED,
+                exception.getStatus().getCode()
+        );
+
+        assertNull(
+                agentRepository.findById("GRPC_UNAUTHORIZED_001")
+        );
+    }
+
+    @Test
+    void shouldRejectInvalidGrpcToken() {
+
+        AgentServiceGrpc.AgentServiceBlockingStub invalidStub =
+                AgentServiceGrpc.newBlockingStub(channel)
+                        .withCallCredentials(
+                                testCredentials("incorrect-token")
+                        );
+
+        AgentRegistrationRequest request =
+                AgentRegistrationRequest.newBuilder()
+                        .setAgentId("GRPC_INVALID_TOKEN_001")
+                        .setAgentName("InvalidTokenAgent")
+                        .setEndpoint("http://localhost:9005")
+                        .build();
+
+        StatusRuntimeException exception =
+                assertThrows(
+                        StatusRuntimeException.class,
+                        () -> invalidStub.registerAgent(request)
+                );
+
+        assertEquals(
+                Status.Code.UNAUTHENTICATED,
+                exception.getStatus().getCode()
+        );
+
+        assertNull(
+                agentRepository.findById("GRPC_INVALID_TOKEN_001")
         );
     }
 }

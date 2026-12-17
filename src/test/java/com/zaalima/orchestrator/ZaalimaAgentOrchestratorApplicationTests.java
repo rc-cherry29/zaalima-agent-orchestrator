@@ -1,13 +1,16 @@
+
 package com.zaalima.orchestrator;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "app.security.api-token=Zaalima-Test-Token",
+        "app.redis.listener.enabled=false"
+})
 class ZaalimaAgentOrchestratorApplicationTests {
 
     @Test
     void contextLoads() {
     }
-
 }

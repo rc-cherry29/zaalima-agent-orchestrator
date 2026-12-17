@@ -6,6 +6,7 @@ import com.zaalima.orchestrator.entity.Agent;
 import com.zaalima.orchestrator.enums.AgentStatus;
 import com.zaalima.orchestrator.exception.AgentAlreadyExistsException;
 import com.zaalima.orchestrator.exception.AgentNotFoundException;
+import com.zaalima.orchestrator.messaging.AgentEventPublisher;
 import com.zaalima.orchestrator.repository.AgentRepository;
 
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,9 @@ class AgentServiceTest {
 
     @Mock
     private AgentRepository agentRepository;
+
+    @Mock
+    private AgentEventPublisher agentEventPublisher;
 
     @InjectMocks
     private AgentService agentService;
@@ -57,6 +61,12 @@ class AgentServiceTest {
 
         verify(agentRepository).existsById("AGENT101");
         verify(agentRepository).save(any(Agent.class));
+
+        verify(agentEventPublisher).publishAgentRegistered(
+                "AGENT101",
+                "ResearchAgent",
+                "http://localhost:9101"
+        );
     }
 
     @Test
@@ -86,6 +96,9 @@ class AgentServiceTest {
 
         verify(agentRepository, never())
                 .save(any(Agent.class));
+
+        verify(agentEventPublisher, never())
+                .publishAgentRegistered(anyString(), anyString(), anyString());
     }
 
     @Test
