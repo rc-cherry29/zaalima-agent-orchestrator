@@ -18,10 +18,12 @@ import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.StructuredTaskScope;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
@@ -37,6 +39,7 @@ public class TaskExecutionService {
 
     private final Map<String, Runnable> permitReleasers =
             new ConcurrentHashMap<>();
+
     public TaskExecutionService(
             AgentRepository agentRepository,
             TaskRepository taskRepository,
@@ -72,7 +75,12 @@ public class TaskExecutionService {
             );
         }
 
-        // Reject immediately if no concurrency permit is available
+        if (executionDurationSeconds <= 0) {
+            throw new IllegalArgumentException(
+                    "Execution duration must be positive"
+            );
+        }
+
         if (!taskSemaphore.tryAcquire()) {
             throw new ResponseStatusException(
                     HttpStatus.TOO_MANY_REQUESTS,
@@ -90,7 +98,6 @@ public class TaskExecutionService {
                 LocalDateTime.now()
         );
 
-        // Ensure the permit is released only once
         AtomicBoolean permitReleased = new AtomicBoolean(false);
 
         Runnable releasePermit = () -> {
@@ -98,6 +105,7 @@ public class TaskExecutionService {
                 taskSemaphore.release();
             }
         };
+
         permitReleasers.put(taskId, releasePermit);
 
         try {
@@ -127,12 +135,13 @@ public class TaskExecutionService {
 
         } catch (RuntimeException exception) {
             taskFutures.remove(taskId);
+            permitReleasers.remove(taskId);
             releasePermit.run();
             throw exception;
         }
     }
 
-    // Execute task in a virtual thread
+    // Execute parent task using Structured Concurrency
     private void executeTask(
             AgentTask task,
             Agent agent,
@@ -148,19 +157,69 @@ public class TaskExecutionService {
             System.out.println("\n========== TASK STARTED ==========");
             System.out.println("Task ID: " + task.getTaskId());
             System.out.println("Agent: " + agent.getAgentName());
-            System.out.println("Thread: " + Thread.currentThread());
+            System.out.println("Parent Thread: " + Thread.currentThread());
             System.out.println(
-                    "Is Virtual Thread: "
+                    "Parent is Virtual Thread: "
                             + Thread.currentThread().isVirtual()
             );
 
-            Thread.sleep(executionDurationSeconds * 1000L);
+            long totalMillis = executionDurationSeconds * 1000L;
 
-            String result = "Task completed successfully by "
-                    + agent.getAgentName()
-                    + ". Task: " + task.getTaskDescription();
+            long collectionMillis = totalMillis / 3;
+            long processingMillis = totalMillis / 3;
+            long generationMillis =
+                    totalMillis - collectionMillis - processingMillis;
 
-            task.markCompleted(result, LocalDateTime.now());
+            String result;
+
+            try (var scope =
+                         new StructuredTaskScope.ShutdownOnFailure()) {
+
+                // Child 1: Data collection
+                var collectionTask = scope.fork(() ->
+                        executeSubtask(
+                                "DATA_COLLECTION",
+                                collectionMillis,
+                                "Collected input data for "
+                                        + task.getTaskDescription()
+                        )
+                );
+
+                // Child 2: Data processing
+                var processingTask = scope.fork(() ->
+                        executeSubtask(
+                                "DATA_PROCESSING",
+                                processingMillis,
+                                "Processed data for "
+                                        + task.getTaskDescription()
+                        )
+                );
+
+                // Child 3: Result generation
+                var generationTask = scope.fork(() ->
+                        executeSubtask(
+                                "RESULT_GENERATION",
+                                generationMillis,
+                                "Generated result for "
+                                        + task.getTaskDescription()
+                        )
+                );
+
+                // Wait for all child tasks
+                scope.join();
+
+                // Cancel remaining children if any child failed
+                scope.throwIfFailed();
+
+                result = collectionTask.get()
+                        + "\n" + processingTask.get()
+                        + "\n" + generationTask.get();
+            }
+
+            task.markCompleted(
+                    result,
+                    LocalDateTime.now()
+            );
 
             long endTime = System.currentTimeMillis();
 
@@ -186,6 +245,24 @@ public class TaskExecutionService {
                     "Task execution interrupted: " + task.getTaskId()
             );
 
+        } catch (ExecutionException exception) {
+
+            Throwable cause = exception.getCause();
+
+            String errorMessage =
+                    cause != null && cause.getMessage() != null
+                            ? cause.getMessage()
+                            : "Structured child task failed";
+
+            task.markFailed(
+                    errorMessage,
+                    LocalDateTime.now()
+            );
+
+            System.err.println(
+                    "Structured task failed: " + task.getTaskId()
+            );
+
         } catch (Exception exception) {
 
             task.markFailed(
@@ -200,7 +277,32 @@ public class TaskExecutionService {
         }
     }
 
-    // Cancel task
+    // Execute an individual child task
+    protected String executeSubtask(
+            String subtaskName,
+            long durationMillis,
+            String result) throws InterruptedException {
+
+        System.out.println(
+                "[" + subtaskName + "] Started on: "
+                        + Thread.currentThread()
+        );
+
+        System.out.println(
+                "[" + subtaskName + "] Is Virtual Thread: "
+                        + Thread.currentThread().isVirtual()
+        );
+
+        Thread.sleep(durationMillis);
+
+        System.out.println(
+                "[" + subtaskName + "] Completed"
+        );
+
+        return result;
+    }
+
+    // Cancel parent task and its structured children
     public boolean cancelTask(String taskId) {
 
         AgentTask task = getTaskById(taskId);
