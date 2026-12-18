@@ -8,7 +8,7 @@ import com.zaalima.orchestrator.exception.AgentNotFoundException;
 import com.zaalima.orchestrator.exception.TaskNotFoundException;
 import com.zaalima.orchestrator.repository.AgentRepository;
 import com.zaalima.orchestrator.repository.TaskRepository;
-
+import java.time.Duration;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -33,6 +33,7 @@ public class TaskExecutionService {
     private final TaskRepository taskRepository;
     private final ExecutorService virtualThreadExecutor;
     private final Semaphore taskSemaphore;
+    private final DistributedLockService distributedLockService;
 
     private final Map<String, Future<?>> taskFutures =
             new ConcurrentHashMap<>();
@@ -45,12 +46,14 @@ public class TaskExecutionService {
             TaskRepository taskRepository,
             @Qualifier("virtualThreadExecutor")
             ExecutorService virtualThreadExecutor,
-            Semaphore taskSemaphore) {
+            Semaphore taskSemaphore,
+            DistributedLockService distributedLockService) {
 
         this.agentRepository = agentRepository;
         this.taskRepository = taskRepository;
         this.virtualThreadExecutor = virtualThreadExecutor;
         this.taskSemaphore = taskSemaphore;
+        this.distributedLockService = distributedLockService;
     }
 
     // Backward-compatible submission method
@@ -142,6 +145,8 @@ public class TaskExecutionService {
     }
 
     // Execute parent task using Structured Concurrency
+
+    // Execute parent task using Structured Concurrency and Redis lock
     private void executeTask(
             AgentTask task,
             Agent agent,
@@ -149,13 +154,37 @@ public class TaskExecutionService {
 
         long startTime = System.currentTimeMillis();
 
+        String taskId = task.getTaskId();
+        String ownerToken = UUID.randomUUID().toString();
+
+        boolean lockAcquired = false;
+
         try {
+            // Acquire distributed lock before starting execution.
+            // Extra 60 seconds is a safety margin for this simulated task.
+            Duration lockDuration =
+                    Duration.ofSeconds(executionDurationSeconds + 60L);
+
+            lockAcquired = distributedLockService.acquireLock(
+                    taskId,
+                    ownerToken,
+                    lockDuration
+            );
+
+            if (!lockAcquired) {
+                task.markFailed(
+                        "Task is already locked by another execution",
+                        LocalDateTime.now()
+                );
+                return;
+            }
+
             if (!task.markRunning()) {
                 return;
             }
 
             System.out.println("\n========== TASK STARTED ==========");
-            System.out.println("Task ID: " + task.getTaskId());
+            System.out.println("Task ID: " + taskId);
             System.out.println("Agent: " + agent.getAgentName());
             System.out.println("Parent Thread: " + Thread.currentThread());
             System.out.println(
@@ -175,7 +204,6 @@ public class TaskExecutionService {
             try (var scope =
                          new StructuredTaskScope.ShutdownOnFailure()) {
 
-                // Child 1: Data collection
                 var collectionTask = scope.fork(() ->
                         executeSubtask(
                                 "DATA_COLLECTION",
@@ -185,7 +213,6 @@ public class TaskExecutionService {
                         )
                 );
 
-                // Child 2: Data processing
                 var processingTask = scope.fork(() ->
                         executeSubtask(
                                 "DATA_PROCESSING",
@@ -195,7 +222,6 @@ public class TaskExecutionService {
                         )
                 );
 
-                // Child 3: Result generation
                 var generationTask = scope.fork(() ->
                         executeSubtask(
                                 "RESULT_GENERATION",
@@ -205,10 +231,7 @@ public class TaskExecutionService {
                         )
                 );
 
-                // Wait for all child tasks
                 scope.join();
-
-                // Cancel remaining children if any child failed
                 scope.throwIfFailed();
 
                 result = collectionTask.get()
@@ -242,7 +265,7 @@ public class TaskExecutionService {
             }
 
             System.out.println(
-                    "Task execution interrupted: " + task.getTaskId()
+                    "Task execution interrupted: " + taskId
             );
 
         } catch (ExecutionException exception) {
@@ -260,7 +283,7 @@ public class TaskExecutionService {
             );
 
             System.err.println(
-                    "Structured task failed: " + task.getTaskId()
+                    "Structured task failed: " + taskId
             );
 
         } catch (Exception exception) {
@@ -272,10 +295,34 @@ public class TaskExecutionService {
                     LocalDateTime.now()
             );
 
-            System.err.println("Task failed: " + task.getTaskId());
+            System.err.println("Task failed: " + taskId);
             exception.printStackTrace();
+
+        } finally {
+
+            // Only the execution that owns the lock can release it.
+            if (lockAcquired) {
+                try {
+                    boolean released =
+                            distributedLockService.releaseLock(
+                                    taskId,
+                                    ownerToken
+                            );
+
+                    System.out.println(
+                            "Redis lock released: " + released
+                    );
+
+                } catch (Exception exception) {
+                    System.err.println(
+                            "Redis lock release failed for task: " + taskId
+                    );
+                    exception.printStackTrace();
+                }
+            }
         }
     }
+
 
     // Execute an individual child task
     protected String executeSubtask(

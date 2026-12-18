@@ -7,7 +7,7 @@ import com.zaalima.orchestrator.enums.AgentStatus;
 import com.zaalima.orchestrator.enums.TaskStatus;
 import com.zaalima.orchestrator.repository.AgentRepository;
 import com.zaalima.orchestrator.repository.TaskRepository;
-
+import java.time.Duration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,7 +31,7 @@ class TaskCancellationTest {
     private ExecutorService virtualThreadExecutor;
     private TaskExecutionService taskExecutionService;
     private Semaphore taskSemaphore;
-
+    private DistributedLockService distributedLockService;
     private static final int MAX_CONCURRENT_TASKS = 10;
 
     @BeforeEach
@@ -44,12 +44,19 @@ class TaskCancellationTest {
                 Executors.newVirtualThreadPerTaskExecutor();
 
         taskSemaphore = new Semaphore(MAX_CONCURRENT_TASKS);
+        distributedLockService = mock(DistributedLockService.class);
 
+        when(distributedLockService.acquireLock(
+                anyString(),
+                anyString(),
+                any(Duration.class)
+        )).thenReturn(true);
         taskExecutionService = new TaskExecutionService(
                 agentRepository,
                 taskRepository,
                 virtualThreadExecutor,
-                taskSemaphore
+                taskSemaphore,
+                distributedLockService
         );
 
         Agent agent = new Agent(
@@ -230,6 +237,7 @@ class TaskCancellationTest {
 
             // Execution is asynchronous: QUEUED or RUNNING is valid.
             assertTrue(
+
                     newTask.getStatus() == TaskStatus.QUEUED
                             || newTask.getStatus() == TaskStatus.RUNNING
             );

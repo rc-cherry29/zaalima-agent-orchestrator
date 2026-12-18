@@ -12,6 +12,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -28,6 +29,7 @@ class StructuredConcurrencyTest {
     private TaskRepository taskRepository;
     private ExecutorService virtualThreadExecutor;
     private Semaphore taskSemaphore;
+    private DistributedLockService distributedLockService;
 
     private static final int MAX_CONCURRENT_TASKS = 10;
 
@@ -41,6 +43,14 @@ class StructuredConcurrencyTest {
                 Executors.newVirtualThreadPerTaskExecutor();
 
         taskSemaphore = new Semaphore(MAX_CONCURRENT_TASKS);
+
+        distributedLockService = mock(DistributedLockService.class);
+
+        when(distributedLockService.acquireLock(
+                anyString(),
+                anyString(),
+                any(Duration.class)
+        )).thenReturn(true);
 
         Agent agent = new Agent(
                 "AGENT101",
@@ -67,7 +77,8 @@ class StructuredConcurrencyTest {
                         agentRepository,
                         taskRepository,
                         virtualThreadExecutor,
-                        taskSemaphore
+                        taskSemaphore,
+                        distributedLockService
                 );
 
         AgentTask task = service.submitTask(
@@ -102,7 +113,8 @@ class StructuredConcurrencyTest {
                         agentRepository,
                         taskRepository,
                         virtualThreadExecutor,
-                        taskSemaphore
+                        taskSemaphore,
+                        distributedLockService
                 ) {
 
                     @Override
