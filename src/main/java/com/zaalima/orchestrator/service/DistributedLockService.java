@@ -1,6 +1,8 @@
 
 package com.zaalima.orchestrator.service;
 
+import io.github.resilience4j.bulkhead.annotation.Bulkhead;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
@@ -30,7 +32,12 @@ public class DistributedLockService {
         this.redisTemplate = redisTemplate;
     }
 
-    // Acquire a lock only if it does not already exist
+    // Circuit Breaker and Bulkhead protect Redis lock acquisition.
+    @CircuitBreaker(name = "redisLockAcquire")
+    @Bulkhead(
+            name = "redisLockAcquire",
+            type = Bulkhead.Type.SEMAPHORE
+    )
     public boolean acquireLock(
             String taskId,
             String ownerToken,
@@ -59,7 +66,8 @@ public class DistributedLockService {
         return Boolean.TRUE.equals(acquired);
     }
 
-    // Release a lock only if the owner token matches
+    // Release remains direct so Circuit Breaker state
+    // cannot prevent an attempt to clean up an owned lock.
     public boolean releaseLock(
             String taskId,
             String ownerToken) {
