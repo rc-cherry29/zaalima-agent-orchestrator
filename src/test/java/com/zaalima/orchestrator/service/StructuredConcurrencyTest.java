@@ -30,6 +30,7 @@ class StructuredConcurrencyTest {
     private ExecutorService virtualThreadExecutor;
     private Semaphore taskSemaphore;
     private DistributedLockService distributedLockService;
+    private LoadBalancerService loadBalancerService;
 
     private static final int MAX_CONCURRENT_TASKS = 10;
 
@@ -45,6 +46,7 @@ class StructuredConcurrencyTest {
         taskSemaphore = new Semaphore(MAX_CONCURRENT_TASKS);
 
         distributedLockService = mock(DistributedLockService.class);
+        loadBalancerService = mock(LoadBalancerService.class);
 
         when(distributedLockService.acquireLock(
                 anyString(),
@@ -78,7 +80,8 @@ class StructuredConcurrencyTest {
                         taskRepository,
                         virtualThreadExecutor,
                         taskSemaphore,
-                        distributedLockService
+                        distributedLockService,
+                        loadBalancerService
                 );
 
         AgentTask task = service.submitTask(
@@ -114,7 +117,8 @@ class StructuredConcurrencyTest {
                         taskRepository,
                         virtualThreadExecutor,
                         taskSemaphore,
-                        distributedLockService
+                        distributedLockService,
+                        loadBalancerService
                 ) {
 
                     @Override

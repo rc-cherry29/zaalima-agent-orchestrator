@@ -10,7 +10,11 @@ public class Agent {
     private AgentStatus status;
     private String endpoint;
 
-    // Constructor
+    // Node utilization metrics
+    private double cpuUtilization;
+    private double memoryUtilization;
+    private int activeTaskCount;
+
     public Agent(String agentId, String agentName,
                  AgentStatus status, String endpoint) {
 
@@ -18,6 +22,10 @@ public class Agent {
         this.agentName = agentName;
         this.status = status;
         this.endpoint = endpoint;
+
+        this.cpuUtilization = 0.0;
+        this.memoryUtilization = 0.0;
+        this.activeTaskCount = 0;
     }
 
     // Getters
@@ -37,6 +45,18 @@ public class Agent {
         return endpoint;
     }
 
+    public synchronized double getCpuUtilization() {
+        return cpuUtilization;
+    }
+
+    public synchronized double getMemoryUtilization() {
+        return memoryUtilization;
+    }
+
+    public synchronized int getActiveTaskCount() {
+        return activeTaskCount;
+    }
+
     // Setters
     public void setAgentId(String agentId) {
         this.agentId = agentId;
@@ -53,4 +73,52 @@ public class Agent {
     public void setEndpoint(String endpoint) {
         this.endpoint = endpoint;
     }
+
+    public synchronized void setCpuUtilization(double cpuUtilization) {
+        if (cpuUtilization < 0 || cpuUtilization > 100) {
+            throw new IllegalArgumentException(
+                    "CPU utilization must be between 0 and 100"
+            );
+        }
+        this.cpuUtilization = cpuUtilization;
+    }
+
+    public synchronized void setMemoryUtilization(double memoryUtilization) {
+        if (memoryUtilization < 0 || memoryUtilization > 100) {
+            throw new IllegalArgumentException(
+                    "Memory utilization must be between 0 and 100"
+            );
+        }
+        this.memoryUtilization = memoryUtilization;
+    }
+
+    public synchronized void setActiveTaskCount(int activeTaskCount) {
+        if (activeTaskCount < 0) {
+            throw new IllegalArgumentException(
+                    "Active task count cannot be negative"
+            );
+        }
+        this.activeTaskCount = activeTaskCount;
+    }
+
+
+    public synchronized boolean tryReserveTaskSlot(int maxConcurrentTasks) {
+        if (status == AgentStatus.OFFLINE) {
+            return false;
+        }
+
+        if (activeTaskCount >= maxConcurrentTasks) {
+            return false;
+        }
+
+        activeTaskCount++;
+        return true;
+    }
+
+    public synchronized void releaseTaskSlot() {
+        if (activeTaskCount > 0) {
+            activeTaskCount--;
+        }
+    }
+
 }

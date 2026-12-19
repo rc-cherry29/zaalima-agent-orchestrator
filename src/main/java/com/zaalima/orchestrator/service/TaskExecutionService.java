@@ -29,16 +29,21 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Service
 public class TaskExecutionService {
 
+
+
     private final AgentRepository agentRepository;
     private final TaskRepository taskRepository;
     private final ExecutorService virtualThreadExecutor;
     private final Semaphore taskSemaphore;
     private final DistributedLockService distributedLockService;
-
+    private final LoadBalancerService loadBalancerService;
     private final Map<String, Future<?>> taskFutures =
             new ConcurrentHashMap<>();
 
     private final Map<String, Runnable> permitReleasers =
+            new ConcurrentHashMap<>();
+
+    private final Map<String, Runnable> agentSlotReleasers =
             new ConcurrentHashMap<>();
 
     public TaskExecutionService(
@@ -47,14 +52,129 @@ public class TaskExecutionService {
             @Qualifier("virtualThreadExecutor")
             ExecutorService virtualThreadExecutor,
             Semaphore taskSemaphore,
-            DistributedLockService distributedLockService) {
+            DistributedLockService distributedLockService,
+            LoadBalancerService loadBalancerService) {
 
         this.agentRepository = agentRepository;
         this.taskRepository = taskRepository;
         this.virtualThreadExecutor = virtualThreadExecutor;
         this.taskSemaphore = taskSemaphore;
         this.distributedLockService = distributedLockService;
+        this.loadBalancerService = loadBalancerService;
     }
+
+
+
+    public AgentTask submitTaskAutomatically(
+            String taskDescription,
+            int executionDurationSeconds) {
+
+        if (executionDurationSeconds <= 0) {
+            throw new IllegalArgumentException(
+                    "Execution duration must be positive"
+            );
+        }
+
+        if (!taskSemaphore.tryAcquire()) {
+            throw new ResponseStatusException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "Maximum concurrent task limit reached. Try again later."
+            );
+        }
+
+        Agent selectedAgent;
+
+        try {
+            selectedAgent =
+                    loadBalancerService.selectAndReserveLeastUtilizedAgent();
+        } catch (RuntimeException exception) {
+            taskSemaphore.release();
+            throw exception;
+        }
+
+        return submitReservedTask(
+                selectedAgent,
+                taskDescription,
+                executionDurationSeconds
+        );
+    }
+
+
+
+    private AgentTask submitReservedTask(
+            Agent agent,
+            String taskDescription,
+            int executionDurationSeconds) {
+
+        String taskId = UUID.randomUUID().toString();
+
+        AgentTask task = new AgentTask(
+                taskId,
+                agent.getAgentId(),
+                taskDescription,
+                TaskStatus.QUEUED,
+                LocalDateTime.now()
+        );
+
+        AtomicBoolean permitReleased = new AtomicBoolean(false);
+        AtomicBoolean slotReleased = new AtomicBoolean(false);
+
+        Runnable releasePermit = () -> {
+            if (permitReleased.compareAndSet(false, true)) {
+                taskSemaphore.release();
+            }
+        };
+
+        Runnable releaseAgentSlot = () -> {
+            if (slotReleased.compareAndSet(false, true)) {
+                agent.releaseTaskSlot();
+            }
+        };
+
+        permitReleasers.put(taskId, releasePermit);
+        agentSlotReleasers.put(taskId, releaseAgentSlot);
+
+        try {
+            taskRepository.save(task);
+
+            FutureTask<Void> futureTask = new FutureTask<>(() -> {
+                try {
+                    executeTask(
+                            task,
+                            agent,
+                            executionDurationSeconds
+                    );
+                } finally {
+                    taskFutures.remove(taskId);
+                    permitReleasers.remove(taskId);
+                    agentSlotReleasers.remove(taskId);
+
+                    releasePermit.run();
+                    releaseAgentSlot.run();
+                }
+
+                return null;
+            });
+
+            taskFutures.put(taskId, futureTask);
+
+            virtualThreadExecutor.execute(futureTask);
+
+            return task;
+
+        } catch (RuntimeException exception) {
+            taskFutures.remove(taskId);
+            permitReleasers.remove(taskId);
+            agentSlotReleasers.remove(taskId);
+
+            releasePermit.run();
+            releaseAgentSlot.run();
+
+            throw exception;
+        }
+    }
+
+
 
     // Backward-compatible submission method
     public AgentTask submitTask(
@@ -65,6 +185,7 @@ public class TaskExecutionService {
     }
 
     // Submit task with concurrency control
+
     public AgentTask submitTask(
             String agentId,
             String taskDescription,
@@ -91,58 +212,27 @@ public class TaskExecutionService {
             );
         }
 
-        String taskId = UUID.randomUUID().toString();
+        if (!agent.tryReserveTaskSlot(10)) {
+            taskSemaphore.release();
 
-        AgentTask task = new AgentTask(
-                taskId,
-                agentId,
-                taskDescription,
-                TaskStatus.QUEUED,
-                LocalDateTime.now()
-        );
-
-        AtomicBoolean permitReleased = new AtomicBoolean(false);
-
-        Runnable releasePermit = () -> {
-            if (permitReleased.compareAndSet(false, true)) {
-                taskSemaphore.release();
-            }
-        };
-
-        permitReleasers.put(taskId, releasePermit);
+            throw new ResponseStatusException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "Agent has reached its maximum task capacity or is offline."
+            );
+        }
 
         try {
-            taskRepository.save(task);
-
-            FutureTask<Void> futureTask = new FutureTask<>(() -> {
-                try {
-                    executeTask(
-                            task,
-                            agent,
-                            executionDurationSeconds
-                    );
-                } finally {
-                    taskFutures.remove(taskId);
-                    permitReleasers.remove(taskId);
-                    releasePermit.run();
-                }
-
-                return null;
-            });
-
-            taskFutures.put(taskId, futureTask);
-
-            virtualThreadExecutor.execute(futureTask);
-
-            return task;
-
+            return submitReservedTask(
+                    agent,
+                    taskDescription,
+                    executionDurationSeconds
+            );
         } catch (RuntimeException exception) {
-            taskFutures.remove(taskId);
-            permitReleasers.remove(taskId);
-            releasePermit.run();
+            // submitReservedTask handles reservation cleanup on failure.
             throw exception;
         }
     }
+
 
     // Execute parent task using Structured Concurrency
 
@@ -369,15 +459,23 @@ public class TaskExecutionService {
 
         future.cancel(true);
 
+
         Runnable releasePermit = permitReleasers.remove(taskId);
 
         if (releasePermit != null) {
             releasePermit.run();
         }
 
+        Runnable releaseAgentSlot = agentSlotReleasers.remove(taskId);
+
+        if (releaseAgentSlot != null) {
+            releaseAgentSlot.run();
+        }
+
         taskFutures.remove(taskId, future);
 
         return true;
+
     }
 
     // Retrieve task

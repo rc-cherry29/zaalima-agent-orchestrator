@@ -21,7 +21,7 @@ public class TaskController {
         this.taskExecutionService = taskExecutionService;
     }
 
-
+    // Submit task to a manually selected agent
     @PostMapping("/{agentId}/tasks")
     public ResponseEntity<AgentTask> submitTask(
             @PathVariable String agentId,
@@ -33,29 +33,57 @@ public class TaskController {
                 request.getExecutionDurationSeconds()
         );
 
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(task);
+        return ResponseEntity
+                .status(HttpStatus.ACCEPTED)
+                .body(task);
     }
 
+    // Automatically select the least-utilized agent
+    @PostMapping("/tasks/auto")
+    public ResponseEntity<AgentTask> submitTaskAutomatically(
+            @Valid @RequestBody TaskRequestDTO request) {
+
+        AgentTask task =
+                taskExecutionService.submitTaskAutomatically(
+                        request.getTaskDescription(),
+                        request.getExecutionDurationSeconds()
+                );
+
+        return ResponseEntity
+                .status(HttpStatus.ACCEPTED)
+                .body(task);
+    }
+
+    // Retrieve task status
     @GetMapping("/tasks/{taskId}")
     public ResponseEntity<AgentTask> getTaskStatus(
             @PathVariable String taskId) {
 
-        AgentTask task = taskExecutionService.getTaskById(taskId);
+        AgentTask task =
+                taskExecutionService.getTaskById(taskId);
 
         return ResponseEntity.ok(task);
     }
 
+    // Cancel task
     @DeleteMapping("/tasks/{taskId}")
     public ResponseEntity<String> cancelTask(
             @PathVariable String taskId) {
 
-        boolean cancelled = taskExecutionService.cancelTask(taskId);
+        boolean cancelled =
+                taskExecutionService.cancelTask(taskId);
 
         if (cancelled) {
-            return ResponseEntity.ok("Task cancelled successfully");
+            return ResponseEntity.ok(
+                    "Task cancelled successfully"
+            );
         }
 
-        return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body("Task cannot be cancelled. It may already be completed or cancelled.");
+        return ResponseEntity
+                .status(HttpStatus.CONFLICT)
+                .body(
+                        "Task cannot be cancelled. "
+                                + "It may already be completed or cancelled."
+                );
     }
 }

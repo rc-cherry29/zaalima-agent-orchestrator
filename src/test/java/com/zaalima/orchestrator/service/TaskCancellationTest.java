@@ -7,12 +7,8 @@ import com.zaalima.orchestrator.enums.AgentStatus;
 import com.zaalima.orchestrator.enums.TaskStatus;
 import com.zaalima.orchestrator.repository.AgentRepository;
 import com.zaalima.orchestrator.repository.TaskRepository;
-import java.time.Duration;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,6 +16,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -32,6 +33,8 @@ class TaskCancellationTest {
     private TaskExecutionService taskExecutionService;
     private Semaphore taskSemaphore;
     private DistributedLockService distributedLockService;
+    private LoadBalancerService loadBalancerService;
+
     private static final int MAX_CONCURRENT_TASKS = 10;
 
     @BeforeEach
@@ -44,20 +47,15 @@ class TaskCancellationTest {
                 Executors.newVirtualThreadPerTaskExecutor();
 
         taskSemaphore = new Semaphore(MAX_CONCURRENT_TASKS);
+
         distributedLockService = mock(DistributedLockService.class);
+        loadBalancerService = mock(LoadBalancerService.class);
 
         when(distributedLockService.acquireLock(
                 anyString(),
                 anyString(),
                 any(Duration.class)
         )).thenReturn(true);
-        taskExecutionService = new TaskExecutionService(
-                agentRepository,
-                taskRepository,
-                virtualThreadExecutor,
-                taskSemaphore,
-                distributedLockService
-        );
 
         Agent agent = new Agent(
                 "AGENT101",
@@ -68,6 +66,15 @@ class TaskCancellationTest {
 
         when(agentRepository.findById("AGENT101"))
                 .thenReturn(agent);
+
+        taskExecutionService = new TaskExecutionService(
+                agentRepository,
+                taskRepository,
+                virtualThreadExecutor,
+                taskSemaphore,
+                distributedLockService,
+                loadBalancerService
+        );
     }
 
     @AfterEach
@@ -94,10 +101,7 @@ class TaskCancellationTest {
             Thread.sleep(10);
         }
 
-        assertEquals(
-                TaskStatus.RUNNING,
-                task.getStatus()
-        );
+        assertEquals(TaskStatus.RUNNING, task.getStatus());
 
         boolean cancelled =
                 taskExecutionService.cancelTask(task.getTaskId());
@@ -204,7 +208,6 @@ class TaskCancellationTest {
         }
     }
 
-
     @Test
     void shouldAcceptNewTaskAfterCancellationReleasesPermit() {
 
@@ -235,14 +238,11 @@ class TaskCancellationTest {
 
             assertNotNull(newTask);
 
-            // Execution is asynchronous: QUEUED or RUNNING is valid.
             assertTrue(
-
                     newTask.getStatus() == TaskStatus.QUEUED
                             || newTask.getStatus() == TaskStatus.RUNNING
             );
 
-            // Include the new task in cleanup.
             tasks.add(newTask);
 
         } finally {
@@ -255,5 +255,4 @@ class TaskCancellationTest {
             }
         }
     }
-
 }
