@@ -177,6 +177,90 @@ class StructuredConcurrencyTest {
         );
     }
 
+
+    @Test
+    void shouldFailAndInterruptChildrenWhenExecutionDeadlineExpires()
+            throws InterruptedException {
+
+        CountDownLatch allChildrenStarted =
+                new CountDownLatch(3);
+
+        AtomicInteger interruptedChildren =
+                new AtomicInteger(0);
+
+        TaskExecutionService service =
+                new TaskExecutionService(
+                        agentRepository,
+                        taskRepository,
+                        virtualThreadExecutor,
+                        taskSemaphore,
+                        distributedLockService,
+                        loadBalancerService
+                ) {
+
+                    @Override
+                    protected String executeSubtask(
+                            String subtaskName,
+                            long durationMillis,
+                            String result)
+                            throws InterruptedException {
+
+                        allChildrenStarted.countDown();
+
+                        if (!allChildrenStarted.await(
+                                5, TimeUnit.SECONDS)) {
+
+                            throw new IllegalStateException(
+                                    "Child tasks did not start in time"
+                            );
+                        }
+
+                        try {
+                            // Deliberately exceed the one-second deadline.
+                            Thread.sleep(10_000);
+
+                        } catch (InterruptedException exception) {
+
+                            interruptedChildren.incrementAndGet();
+
+                            throw exception;
+                        }
+
+                        return result;
+                    }
+                };
+
+        AgentTask task = service.submitTask(
+                "AGENT101",
+                "Timeout handling test",
+                1
+        );
+
+        waitForTerminalStatus(task);
+
+        assertEquals(
+                TaskStatus.FAILED,
+                task.getStatus()
+        );
+
+        assertEquals(
+                "Task execution timed out after 1 seconds",
+                task.getErrorMessage()
+        );
+
+        assertEquals(
+                0,
+                allChildrenStarted.getCount(),
+                "All three child tasks should have started"
+        );
+
+        assertTrue(
+                interruptedChildren.get() >= 1,
+                "Unfinished child tasks should be interrupted"
+        );
+    }
+
+
     private void waitForTerminalStatus(AgentTask task)
             throws InterruptedException {
 

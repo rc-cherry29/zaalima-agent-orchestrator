@@ -13,7 +13,8 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
-
+import java.time.Instant;
+import java.util.concurrent.TimeoutException;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
@@ -321,7 +322,13 @@ public class TaskExecutionService {
                         )
                 );
 
-                scope.join();
+                // Set the maximum execution deadline.
+                Instant deadline = Instant.now()
+                        .plusSeconds(executionDurationSeconds);
+
+// Wait until all subtasks finish or the deadline expires.
+                scope.joinUntil(deadline);
+
                 scope.throwIfFailed();
 
                 result = collectionTask.get()
@@ -376,7 +383,18 @@ public class TaskExecutionService {
                     "Structured task failed: " + taskId
             );
 
-        } catch (Exception exception) {
+        } catch (TimeoutException exception) {
+
+            task.markFailed(
+                    "Task execution timed out after "
+                            + executionDurationSeconds + " seconds",
+                    LocalDateTime.now()
+            );
+
+            System.err.println(
+                    "Task timed out: " + taskId
+            );
+        }catch (Exception exception) {
 
             task.markFailed(
                     exception.getMessage() != null
