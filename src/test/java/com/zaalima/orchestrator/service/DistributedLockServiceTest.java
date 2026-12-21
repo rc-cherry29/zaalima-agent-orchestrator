@@ -1,6 +1,12 @@
 
 package com.zaalima.orchestrator.service;
 
+import org.springframework.data.redis.core.StringRedisTemplate;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.bulkhead.BulkheadRegistry;
@@ -25,6 +31,9 @@ class DistributedLockServiceTest {
 
     @Autowired
     private DistributedLockService lockService;
+
+    @Autowired
+    private StringRedisTemplate redisTemplate;
 
     @Autowired
     private CircuitBreakerRegistry circuitBreakerRegistry;
@@ -330,4 +339,112 @@ class DistributedLockServiceTest {
                 circuitBreaker.getState()
         );
     }
+
+
+    @Test
+    void shouldPreventTwoIndependentClientsFromAcquiringSameLock()
+            throws Exception {
+
+        // Create a second independent Redis template and service.
+        StringRedisTemplate secondRedisTemplate =
+                new StringRedisTemplate(
+                        redisTemplate.getConnectionFactory()
+                );
+
+        secondRedisTemplate.afterPropertiesSet();
+
+        DistributedLockService secondInstance =
+                new DistributedLockService(secondRedisTemplate);
+
+        String ownerA = "INSTANCE_A_" + UUID.randomUUID();
+        String ownerB = "INSTANCE_B_" + UUID.randomUUID();
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        boolean instanceAAcquired = false;
+        boolean instanceBAcquired = false;
+
+        try (ExecutorService executor =
+                     Executors.newVirtualThreadPerTaskExecutor()) {
+
+            // Client A attempts to acquire the lock.
+            Future<Boolean> firstClient = executor.submit(() -> {
+
+                ready.countDown();
+
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException(
+                            "Client A did not receive start signal"
+                    );
+                }
+
+                return lockService.acquireLock(
+                        taskId,
+                        ownerA,
+                        Duration.ofSeconds(15)
+                );
+            });
+
+            // Client B attempts the same lock independently.
+            Future<Boolean> secondClient = executor.submit(() -> {
+
+                ready.countDown();
+
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException(
+                            "Client B did not receive start signal"
+                    );
+                }
+
+                return secondInstance.acquireLock(
+                        taskId,
+                        ownerB,
+                        Duration.ofSeconds(15)
+                );
+            });
+
+            // Ensure both clients are ready before releasing them.
+            assertTrue(
+                    ready.await(5, TimeUnit.SECONDS),
+                    "Both clients should become ready"
+            );
+
+            start.countDown();
+
+            instanceAAcquired =
+                    firstClient.get(10, TimeUnit.SECONDS);
+
+            instanceBAcquired =
+                    secondClient.get(10, TimeUnit.SECONDS);
+
+            // Exactly one client must acquire the distributed lock.
+            assertNotEquals(
+                    instanceAAcquired,
+                    instanceBAcquired,
+                    "Only one independent client should acquire the same lock"
+            );
+
+            System.out.println("========== REDIS CONTENTION TEST ==========");
+            System.out.println("Instance A acquired: " + instanceAAcquired);
+            System.out.println("Instance B acquired: " + instanceBAcquired);
+            System.out.println(
+                    "Exactly one winner: "
+                            + (instanceAAcquired ^ instanceBAcquired)
+            );
+            System.out.println("===========================================");
+
+        } finally {
+
+            // Release only locks successfully acquired by each owner.
+            if (instanceAAcquired) {
+                assertTrue(lockService.releaseLock(taskId, ownerA));
+            }
+
+            if (instanceBAcquired) {
+                assertTrue(secondInstance.releaseLock(taskId, ownerB));
+            }
+        }
+    }
+
 }

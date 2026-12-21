@@ -261,6 +261,76 @@ class StructuredConcurrencyTest {
     }
 
 
+    @Test
+    void shouldExecuteTwoThousandSubtasksWithinOneScope()
+            throws InterruptedException {
+
+        final int expectedSubtasks = 2_000;
+
+        AtomicInteger completedChildren = new AtomicInteger(0);
+
+        TaskExecutionService service =
+                new TaskExecutionService(
+                        agentRepository,
+                        taskRepository,
+                        virtualThreadExecutor,
+                        taskSemaphore,
+                        distributedLockService,
+                        loadBalancerService,
+                        expectedSubtasks
+                ) {
+
+                    @Override
+                    protected String executeSubtask(
+                            String subtaskName,
+                            long durationMillis,
+                            String result) {
+
+                        completedChildren.incrementAndGet();
+
+                        return result;
+                    }
+                };
+
+        long startTime = System.nanoTime();
+
+        AgentTask task = service.submitTask(
+                "AGENT101",
+                "2000 parallel subtask scalability test",
+                30
+        );
+
+        waitForTerminalStatus(task);
+
+        long executionTimeMillis = TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - startTime
+        );
+
+        assertEquals(
+                TaskStatus.COMPLETED,
+                task.getStatus(),
+                "Parent task should complete successfully"
+        );
+
+        assertEquals(
+                expectedSubtasks,
+                completedChildren.get(),
+                "All 2000 child tasks should complete"
+        );
+
+        assertNotNull(task.getResult());
+
+        System.out.println("========== SCALABILITY TEST ==========");
+        System.out.println("Expected subtasks: " + expectedSubtasks);
+        System.out.println("Completed subtasks: " + completedChildren.get());
+        System.out.println("Execution time: " + executionTimeMillis + " ms");
+        System.out.println("Parent thread is virtual: "
+                + Thread.currentThread().isVirtual());
+        System.out.println("======================================");
+    }
+
+
+
     private void waitForTerminalStatus(AgentTask task)
             throws InterruptedException {
 

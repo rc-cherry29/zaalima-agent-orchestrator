@@ -17,6 +17,11 @@ import java.time.Instant;
 import java.util.concurrent.TimeoutException;
 import java.time.LocalDateTime;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -47,6 +52,12 @@ public class TaskExecutionService {
     private final Map<String, Runnable> agentSlotReleasers =
             new ConcurrentHashMap<>();
 
+    private static final int MIN_STRUCTURED_SUBTASKS = 3;
+    private static final int MAX_STRUCTURED_SUBTASKS = 10_000;
+
+    private final int structuredSubtaskCount;
+
+    // Backward-compatible constructor for existing tests.
     public TaskExecutionService(
             AgentRepository agentRepository,
             TaskRepository taskRepository,
@@ -56,12 +67,48 @@ public class TaskExecutionService {
             DistributedLockService distributedLockService,
             LoadBalancerService loadBalancerService) {
 
+        this(
+                agentRepository,
+                taskRepository,
+                virtualThreadExecutor,
+                taskSemaphore,
+                distributedLockService,
+                loadBalancerService,
+                MIN_STRUCTURED_SUBTASKS
+        );
+    }
+
+    // Spring-managed constructor with configurable fan-out.
+    @Autowired
+    public TaskExecutionService(
+            AgentRepository agentRepository,
+            TaskRepository taskRepository,
+            @Qualifier("virtualThreadExecutor")
+            ExecutorService virtualThreadExecutor,
+            Semaphore taskSemaphore,
+            DistributedLockService distributedLockService,
+            LoadBalancerService loadBalancerService,
+            @Value("${task.structured.subtask-count:3}")
+            int structuredSubtaskCount) {
+
+        if (structuredSubtaskCount < MIN_STRUCTURED_SUBTASKS
+                || structuredSubtaskCount > MAX_STRUCTURED_SUBTASKS) {
+
+            throw new IllegalArgumentException(
+                    "Structured subtask count must be between "
+                            + MIN_STRUCTURED_SUBTASKS
+                            + " and "
+                            + MAX_STRUCTURED_SUBTASKS
+            );
+        }
+
         this.agentRepository = agentRepository;
         this.taskRepository = taskRepository;
         this.virtualThreadExecutor = virtualThreadExecutor;
         this.taskSemaphore = taskSemaphore;
         this.distributedLockService = distributedLockService;
         this.loadBalancerService = loadBalancerService;
+        this.structuredSubtaskCount = structuredSubtaskCount;
     }
 
 
@@ -238,6 +285,7 @@ public class TaskExecutionService {
     // Execute parent task using Structured Concurrency
 
     // Execute parent task using Structured Concurrency and Redis lock
+
     private void executeTask(
             AgentTask task,
             Agent agent,
@@ -251,8 +299,11 @@ public class TaskExecutionService {
         boolean lockAcquired = false;
 
         try {
-            // Acquire distributed lock before starting execution.
-            // Extra 60 seconds is a safety margin for this simulated task.
+
+            // ==========================================
+            // 1. ACQUIRE REDIS DISTRIBUTED LOCK
+            // ==========================================
+
             Duration lockDuration =
                     Duration.ofSeconds(executionDurationSeconds + 60L);
 
@@ -263,12 +314,18 @@ public class TaskExecutionService {
             );
 
             if (!lockAcquired) {
+
                 task.markFailed(
                         "Task is already locked by another execution",
                         LocalDateTime.now()
                 );
+
                 return;
             }
+
+            // ==========================================
+            // 2. START PARENT TASK
+            // ==========================================
 
             if (!task.markRunning()) {
                 return;
@@ -277,64 +334,123 @@ public class TaskExecutionService {
             System.out.println("\n========== TASK STARTED ==========");
             System.out.println("Task ID: " + taskId);
             System.out.println("Agent: " + agent.getAgentName());
-            System.out.println("Parent Thread: " + Thread.currentThread());
+
+            System.out.println(
+                    "Parent Thread: " + Thread.currentThread()
+            );
+
             System.out.println(
                     "Parent is Virtual Thread: "
                             + Thread.currentThread().isVirtual()
             );
 
+            System.out.println(
+                    "Configured Subtask Count: "
+                            + structuredSubtaskCount
+            );
+
+            // ==========================================
+            // 3. PREPARE DYNAMIC SUBTASK EXECUTION
+            // ==========================================
+
             long totalMillis = executionDurationSeconds * 1000L;
 
-            long collectionMillis = totalMillis / 3;
-            long processingMillis = totalMillis / 3;
-            long generationMillis =
-                    totalMillis - collectionMillis - processingMillis;
+            long childDurationMillis = Math.max(
+                    1L,
+                    totalMillis / structuredSubtaskCount
+            );
 
-            String result;
+            List<StructuredTaskScope.Subtask<String>> childTasks =
+                    new ArrayList<>();
+
+            StringBuilder resultBuilder = new StringBuilder();
+
+            // ==========================================
+            // 4. STRUCTURED CONCURRENCY SCOPE
+            // ==========================================
 
             try (var scope =
                          new StructuredTaskScope.ShutdownOnFailure()) {
 
-                var collectionTask = scope.fork(() ->
-                        executeSubtask(
-                                "DATA_COLLECTION",
-                                collectionMillis,
-                                "Collected input data for "
-                                        + task.getTaskDescription()
-                        )
+                // Dynamically fork the configured number of children.
+                for (int i = 0; i < structuredSubtaskCount; i++) {
+
+                    final int childIndex = i + 1;
+
+                    String subtaskName = switch (i) {
+
+                        case 0 -> "DATA_COLLECTION";
+
+                        case 1 -> "DATA_PROCESSING";
+
+                        case 2 -> "RESULT_GENERATION";
+
+                        default -> "PARALLEL_WORK_" + childIndex;
+                    };
+
+                    String subtaskResult = switch (i) {
+
+                        case 0 -> "Collected input data for ";
+
+                        case 1 -> "Processed data for ";
+
+                        case 2 -> "Generated result for ";
+
+                        default -> "Completed parallel work item "
+                                + childIndex + " for ";
+                    };
+
+                    // Fork a child task inside the same scope.
+                    StructuredTaskScope.Subtask<String> childTask =
+                            scope.fork(() ->
+                                    executeSubtask(
+                                            subtaskName,
+                                            childDurationMillis,
+                                            subtaskResult
+                                                    + task.getTaskDescription()
+                                    )
+                            );
+
+                    childTasks.add(childTask);
+                }
+
+                System.out.println(
+                        "Total subtasks launched: " + childTasks.size()
                 );
 
-                var processingTask = scope.fork(() ->
-                        executeSubtask(
-                                "DATA_PROCESSING",
-                                processingMillis,
-                                "Processed data for "
-                                        + task.getTaskDescription()
-                        )
-                );
+                // ==========================================
+                // 5. WAIT WITH EXECUTION DEADLINE
+                // ==========================================
 
-                var generationTask = scope.fork(() ->
-                        executeSubtask(
-                                "RESULT_GENERATION",
-                                generationMillis,
-                                "Generated result for "
-                                        + task.getTaskDescription()
-                        )
-                );
-
-                // Set the maximum execution deadline.
                 Instant deadline = Instant.now()
                         .plusSeconds(executionDurationSeconds);
 
-// Wait until all subtasks finish or the deadline expires.
                 scope.joinUntil(deadline);
 
+                // If a child fails, propagate the failure
+                // and shut down unfinished child tasks.
                 scope.throwIfFailed();
 
-                result = collectionTask.get()
-                        + "\n" + processingTask.get()
-                        + "\n" + generationTask.get();
+                // ==========================================
+                // 6. COLLECT CHILD TASK RESULTS
+                // ==========================================
+
+                for (StructuredTaskScope.Subtask<String> childTask
+                        : childTasks) {
+
+                    if (resultBuilder.length() > 0) {
+                        resultBuilder.append("\n");
+                    }
+
+                    resultBuilder.append(childTask.get());
+                }
             }
+
+            // ==========================================
+            // 7. COMPLETE PARENT TASK
+            // ==========================================
+
+            String result = resultBuilder.toString();
 
             task.markCompleted(
                     result,
@@ -344,17 +460,28 @@ public class TaskExecutionService {
             long endTime = System.currentTimeMillis();
 
             System.out.println(
+                    "Total Subtasks Completed: " + childTasksCount(result)
+            );
+
+            System.out.println(
                     "Execution Duration: "
                             + (endTime - startTime) + " ms"
             );
 
-            System.out.println("========== TASK COMPLETED ==========");
+            System.out.println(
+                    "========== TASK COMPLETED =========="
+            );
 
         } catch (InterruptedException exception) {
+
+            // ==========================================
+            // 8. HANDLE INTERRUPTION / CANCELLATION
+            // ==========================================
 
             Thread.currentThread().interrupt();
 
             if (task.getStatus() != TaskStatus.CANCELLED) {
+
                 task.markFailed(
                         "Task execution was interrupted",
                         LocalDateTime.now()
@@ -366,6 +493,10 @@ public class TaskExecutionService {
             );
 
         } catch (ExecutionException exception) {
+
+            // ==========================================
+            // 9. HANDLE CHILD TASK FAILURE
+            // ==========================================
 
             Throwable cause = exception.getCause();
 
@@ -385,6 +516,10 @@ public class TaskExecutionService {
 
         } catch (TimeoutException exception) {
 
+            // ==========================================
+            // 10. HANDLE EXECUTION TIMEOUT
+            // ==========================================
+
             task.markFailed(
                     "Task execution timed out after "
                             + executionDurationSeconds + " seconds",
@@ -394,7 +529,12 @@ public class TaskExecutionService {
             System.err.println(
                     "Task timed out: " + taskId
             );
-        }catch (Exception exception) {
+
+        } catch (Exception exception) {
+
+            // ==========================================
+            // 11. HANDLE UNEXPECTED ERRORS
+            // ==========================================
 
             task.markFailed(
                     exception.getMessage() != null
@@ -403,14 +543,22 @@ public class TaskExecutionService {
                     LocalDateTime.now()
             );
 
-            System.err.println("Task failed: " + taskId);
+            System.err.println(
+                    "Task failed: " + taskId
+            );
+
             exception.printStackTrace();
 
         } finally {
 
-            // Only the execution that owns the lock can release it.
+            // ==========================================
+            // 12. RELEASE OWNED REDIS LOCK
+            // ==========================================
+
             if (lockAcquired) {
+
                 try {
+
                     boolean released =
                             distributedLockService.releaseLock(
                                     taskId,
@@ -422,14 +570,24 @@ public class TaskExecutionService {
                     );
 
                 } catch (Exception exception) {
+
                     System.err.println(
-                            "Redis lock release failed for task: " + taskId
+                            "Redis lock release failed for task: "
+                                    + taskId
                     );
+
                     exception.printStackTrace();
                 }
             }
         }
     }
+
+    private int childTasksCount(String result) {
+        return result.isEmpty()
+                ? 0
+                : result.split("\n", -1).length;
+    }
+
 
 
     // Execute an individual child task
