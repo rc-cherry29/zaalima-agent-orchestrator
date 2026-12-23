@@ -1,0 +1,33 @@
+
+services:
+
+  orchestrator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: zaalima-agent-orchestrator:week3-day1
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    environment:
+      REDIS_HOST: redis
+      APP_API_TOKEN: ${APP_API_TOKEN:?APP_API_TOKEN must be set}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  redis-data:
