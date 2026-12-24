@@ -1,14 +1,26 @@
-
 services:
 
-  orchestrator:
+  orchestrator-1:
     build:
       context: .
       dockerfile: Dockerfile
-    image: zaalima-agent-orchestrator:week3-day1
+    image: zaalima-agent-orchestrator:week3-day2
     ports:
       - "8080:8080"
       - "9090:9090"
+    environment:
+      REDIS_HOST: redis
+      APP_API_TOKEN: ${APP_API_TOKEN:?APP_API_TOKEN must be set}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  orchestrator-2:
+    image: zaalima-agent-orchestrator:week3-day2
+    ports:
+      - "8081:8080"
+      - "9091:9090"
     environment:
       REDIS_HOST: redis
       APP_API_TOKEN: ${APP_API_TOKEN:?APP_API_TOKEN must be set}
