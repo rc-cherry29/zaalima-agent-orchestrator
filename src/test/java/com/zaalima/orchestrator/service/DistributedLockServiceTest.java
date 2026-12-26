@@ -26,7 +26,9 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "spring.grpc.server.port=0"
+})
 class DistributedLockServiceTest {
 
     @Autowired

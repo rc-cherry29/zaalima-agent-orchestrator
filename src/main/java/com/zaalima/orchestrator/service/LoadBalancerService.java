@@ -36,16 +36,30 @@ public class LoadBalancerService {
                                 "No available agent node found"));
     }
 
-    // Select an agent and atomically reserve its task slot.
+    // Select the least-utilized agent and reserve its Redis task slot.
+    // Select the least-utilized agent and reserve its Redis task slot.
     public Agent selectAndReserveLeastUtilizedAgent() {
 
         return agentRepository.findAll().values().stream()
+
+                // Ignore offline agents.
                 .filter(agent -> agent.getStatus() != AgentStatus.OFFLINE)
+
+                // Check agents with the lowest utilization first.
                 .sorted(Comparator.comparingDouble(
                         this::calculateUtilizationScore))
-                .filter(agent -> agent.tryReserveTaskSlot(
+
+                // Atomically reserve a slot in Redis.
+                .filter(agent -> agentRepository.reserveTaskSlot(
+                        agent.getAgentId(),
                         MAX_CONCURRENT_TASKS_PER_NODE))
+
+                // Reload the agent to get its updated task count.
+                .map(agent -> agentRepository.findById(
+                        agent.getAgentId()))
+
                 .findFirst()
+
                 .orElseThrow(() ->
                         new IllegalStateException(
                                 "No available agent node found"));
@@ -64,7 +78,7 @@ public class LoadBalancerService {
         return metrics.calculateUtilizationScore();
     }
 
-    // Update simulated node metrics.
+    // Update simulated node metrics and persist them to Redis.
     public void updateNodeMetrics(
             String agentId,
             double cpuUtilization,
@@ -80,9 +94,13 @@ public class LoadBalancerService {
 
         agent.setCpuUtilization(cpuUtilization);
         agent.setMemoryUtilization(memoryUtilization);
-        agent.setActiveTaskCount(activeTaskCount);
+
+        // Do not overwrite the distributed reservation counter.
+        // The active count is maintained separately in Redis.
+        agentRepository.save(agent);
     }
 
+    // Retrieve all agent metrics.
     public Map<String, Agent> getAllNodeMetrics() {
         return agentRepository.findAll();
     }

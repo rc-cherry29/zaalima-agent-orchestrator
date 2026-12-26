@@ -17,6 +17,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -40,13 +41,9 @@ class AgentServiceTest {
                 "http://localhost:9101"
         );
 
-        when(agentRepository.existsById("AGENT101"))
-                .thenReturn(false);
-
-        when(agentRepository.save(any(Agent.class)))
-                .thenAnswer(invocation ->
-                        invocation.getArgument(0)
-                );
+        // Simulate successful atomic Redis registration.
+        when(agentRepository.createIfAbsent(any(Agent.class)))
+                .thenReturn(true);
 
         Agent result = agentService.registerAgent(agentDTO);
 
@@ -54,14 +51,16 @@ class AgentServiceTest {
         assertEquals("AGENT101", result.getAgentId());
         assertEquals("ResearchAgent", result.getAgentName());
         assertEquals(AgentStatus.ACTIVE, result.getStatus());
+
         assertEquals(
                 "http://localhost:9101",
                 result.getEndpoint()
         );
 
-        verify(agentRepository).existsById("AGENT101");
-        verify(agentRepository).save(any(Agent.class));
+        // Verify that atomic registration was called.
+        verify(agentRepository).createIfAbsent(any(Agent.class));
 
+        // Verify that the registration event was published.
         verify(agentEventPublisher).publishAgentRegistered(
                 "AGENT101",
                 "ResearchAgent",
@@ -78,8 +77,9 @@ class AgentServiceTest {
                 "http://localhost:9101"
         );
 
-        when(agentRepository.existsById("AGENT101"))
-                .thenReturn(true);
+        // Simulate Redis rejecting an existing agent ID.
+        when(agentRepository.createIfAbsent(any(Agent.class)))
+                .thenReturn(false);
 
         AgentAlreadyExistsException exception =
                 assertThrows(
@@ -92,13 +92,15 @@ class AgentServiceTest {
                 exception.getMessage()
         );
 
-        verify(agentRepository).existsById("AGENT101");
+        verify(agentRepository).createIfAbsent(any(Agent.class));
 
-        verify(agentRepository, never())
-                .save(any(Agent.class));
-
+        // No event should be published for duplicate registration.
         verify(agentEventPublisher, never())
-                .publishAgentRegistered(anyString(), anyString(), anyString());
+                .publishAgentRegistered(
+                        anyString(),
+                        anyString(),
+                        anyString()
+                );
     }
 
     @Test

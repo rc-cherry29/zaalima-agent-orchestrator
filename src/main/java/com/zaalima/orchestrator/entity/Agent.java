@@ -15,6 +15,10 @@ public class Agent {
     private double memoryUtilization;
     private int activeTaskCount;
 
+    // Default constructor for Jackson JSON deserialization
+    public Agent() {
+    }
+
     public Agent(String agentId, String agentName,
                  AgentStatus status, String endpoint) {
 

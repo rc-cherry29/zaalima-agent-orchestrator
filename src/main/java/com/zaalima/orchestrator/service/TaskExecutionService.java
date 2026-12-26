@@ -8,20 +8,13 @@ import com.zaalima.orchestrator.exception.AgentNotFoundException;
 import com.zaalima.orchestrator.exception.TaskNotFoundException;
 import com.zaalima.orchestrator.repository.AgentRepository;
 import com.zaalima.orchestrator.repository.TaskRepository;
-import java.time.Duration;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
-import java.time.Instant;
-import java.util.concurrent.TimeoutException;
-import java.time.LocalDateTime;
-import java.util.Map;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -30,12 +23,18 @@ import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.StructuredTaskScope;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class TaskExecutionService {
-
-
 
     private final AgentRepository agentRepository;
     private final TaskRepository taskRepository;
@@ -43,12 +42,16 @@ public class TaskExecutionService {
     private final Semaphore taskSemaphore;
     private final DistributedLockService distributedLockService;
     private final LoadBalancerService loadBalancerService;
+
+    // Tracks tasks executing inside this JVM.
     private final Map<String, Future<?>> taskFutures =
             new ConcurrentHashMap<>();
 
+    // Releases the local concurrency permit exactly once.
     private final Map<String, Runnable> permitReleasers =
             new ConcurrentHashMap<>();
 
+    // Releases the shared Redis agent slot exactly once.
     private final Map<String, Runnable> agentSlotReleasers =
             new ConcurrentHashMap<>();
 
@@ -111,8 +114,7 @@ public class TaskExecutionService {
         this.structuredSubtaskCount = structuredSubtaskCount;
     }
 
-
-
+    // Automatically select an agent and submit a task.
     public AgentTask submitTaskAutomatically(
             String taskDescription,
             int executionDurationSeconds) {
@@ -123,6 +125,7 @@ public class TaskExecutionService {
             );
         }
 
+        // Reserve a local concurrency permit.
         if (!taskSemaphore.tryAcquire()) {
             throw new ResponseStatusException(
                     HttpStatus.TOO_MANY_REQUESTS,
@@ -133,8 +136,10 @@ public class TaskExecutionService {
         Agent selectedAgent;
 
         try {
+            // Select and reserve an agent slot in Redis.
             selectedAgent =
                     loadBalancerService.selectAndReserveLeastUtilizedAgent();
+
         } catch (RuntimeException exception) {
             taskSemaphore.release();
             throw exception;
@@ -147,8 +152,82 @@ public class TaskExecutionService {
         );
     }
 
+    // Atomically transition QUEUED -> RUNNING in Redis.
+    private boolean persistRunning(AgentTask task) {
 
+        boolean updated = taskRepository.transitionStatus(
+                task.getTaskId(),
+                TaskStatus.QUEUED,
+                TaskStatus.RUNNING,
+                null,
+                null,
+                null
+        );
 
+        if (updated) {
+            task.markRunning();
+        }
+
+        return updated;
+    }
+
+    // Atomically transition RUNNING -> COMPLETED in Redis.
+    private boolean persistCompleted(
+            AgentTask task,
+            String result) {
+
+        LocalDateTime completedAt = LocalDateTime.now();
+
+        boolean updated = taskRepository.transitionStatus(
+                task.getTaskId(),
+                TaskStatus.RUNNING,
+                TaskStatus.COMPLETED,
+                result,
+                null,
+                completedAt
+        );
+
+        if (updated) {
+            task.markCompleted(result, completedAt);
+        }
+
+        return updated;
+    }
+
+    // Persist failure from either QUEUED or RUNNING.
+    private boolean persistFailed(
+            AgentTask task,
+            String errorMessage) {
+
+        TaskStatus currentStatus = task.getStatus();
+
+        if (currentStatus != TaskStatus.QUEUED
+                && currentStatus != TaskStatus.RUNNING) {
+            return false;
+        }
+
+        LocalDateTime completedAt = LocalDateTime.now();
+
+        boolean updated = taskRepository.transitionStatus(
+                task.getTaskId(),
+                currentStatus,
+                TaskStatus.FAILED,
+                null,
+                errorMessage,
+                completedAt
+        );
+
+        if (updated) {
+            task.setResult(null);
+            task.setErrorMessage(errorMessage);
+            task.setCompletedAt(completedAt);
+            task.setStatus(TaskStatus.FAILED);
+        }
+
+        return updated;
+    }
+
+    // Create and submit a task after its agent slot is reserved.
     private AgentTask submitReservedTask(
             Agent agent,
             String taskDescription,
@@ -167,15 +246,17 @@ public class TaskExecutionService {
         AtomicBoolean permitReleased = new AtomicBoolean(false);
         AtomicBoolean slotReleased = new AtomicBoolean(false);
 
+        // Release the local semaphore exactly once.
         Runnable releasePermit = () -> {
             if (permitReleased.compareAndSet(false, true)) {
                 taskSemaphore.release();
             }
         };
 
+        // Release the shared Redis agent slot exactly once.
         Runnable releaseAgentSlot = () -> {
             if (slotReleased.compareAndSet(false, true)) {
-                agent.releaseTaskSlot();
+                agentRepository.releaseTaskSlot(agent.getAgentId());
             }
         };
 
@@ -183,17 +264,22 @@ public class TaskExecutionService {
         agentSlotReleasers.put(taskId, releaseAgentSlot);
 
         try {
+            // Save the initial QUEUED state in Redis.
             taskRepository.save(task);
 
             FutureTask<Void> futureTask = new FutureTask<>(() -> {
+
                 try {
                     executeTask(
                             task,
                             agent,
                             executionDurationSeconds
                     );
+
                 } finally {
+
                     taskFutures.remove(taskId);
+
                     permitReleasers.remove(taskId);
                     agentSlotReleasers.remove(taskId);
 
@@ -211,6 +297,7 @@ public class TaskExecutionService {
             return task;
 
         } catch (RuntimeException exception) {
+
             taskFutures.remove(taskId);
             permitReleasers.remove(taskId);
             agentSlotReleasers.remove(taskId);
@@ -222,9 +309,7 @@ public class TaskExecutionService {
         }
     }
 
-
-
-    // Backward-compatible submission method
+    // Backward-compatible submission method.
     public AgentTask submitTask(
             String agentId,
             String taskDescription) {
@@ -232,8 +317,7 @@ public class TaskExecutionService {
         return submitTask(agentId, taskDescription, 5);
     }
 
-    // Submit task with concurrency control
-
+    // Submit a task to a specified agent.
     public AgentTask submitTask(
             String agentId,
             String taskDescription,
@@ -253,6 +337,7 @@ public class TaskExecutionService {
             );
         }
 
+        // Acquire a local concurrency permit.
         if (!taskSemaphore.tryAcquire()) {
             throw new ResponseStatusException(
                     HttpStatus.TOO_MANY_REQUESTS,
@@ -260,7 +345,9 @@ public class TaskExecutionService {
             );
         }
 
-        if (!agent.tryReserveTaskSlot(10)) {
+        // Atomically reserve the agent slot in Redis.
+        if (!agentRepository.reserveTaskSlot(agentId, 10)) {
+
             taskSemaphore.release();
 
             throw new ResponseStatusException(
@@ -269,23 +356,14 @@ public class TaskExecutionService {
             );
         }
 
-        try {
-            return submitReservedTask(
-                    agent,
-                    taskDescription,
-                    executionDurationSeconds
-            );
-        } catch (RuntimeException exception) {
-            // submitReservedTask handles reservation cleanup on failure.
-            throw exception;
-        }
+        return submitReservedTask(
+                agent,
+                taskDescription,
+                executionDurationSeconds
+        );
     }
 
-
-    // Execute parent task using Structured Concurrency
-
-    // Execute parent task using Structured Concurrency and Redis lock
-
+    // Execute the parent task using structured concurrency.
     private void executeTask(
             AgentTask task,
             Agent agent,
@@ -300,10 +378,7 @@ public class TaskExecutionService {
 
         try {
 
-            // ==========================================
-            // 1. ACQUIRE REDIS DISTRIBUTED LOCK
-            // ==========================================
-
+            // 1. Acquire the Redis distributed lock.
             Duration lockDuration =
                     Duration.ofSeconds(executionDurationSeconds + 60L);
 
@@ -315,19 +390,21 @@ public class TaskExecutionService {
 
             if (!lockAcquired) {
 
-                task.markFailed(
-                        "Task is already locked by another execution",
-                        LocalDateTime.now()
+                persistFailed(
+                        task,
+                        "Task is already locked by another execution"
                 );
 
                 return;
             }
 
-            // ==========================================
-            // 2. START PARENT TASK
-            // ==========================================
+            // 2. Atomically transition the task to RUNNING.
+            if (!persistRunning(task)) {
 
-            if (!task.markRunning()) {
+                System.out.println(
+                        "Task could not transition to RUNNING: " + taskId
+                );
+
                 return;
             }
 
@@ -345,14 +422,10 @@ public class TaskExecutionService {
             );
 
             System.out.println(
-                    "Configured Subtask Count: "
-                            + structuredSubtaskCount
+                    "Configured Subtask Count: " + structuredSubtaskCount
             );
 
-            // ==========================================
-            // 3. PREPARE DYNAMIC SUBTASK EXECUTION
-            // ==========================================
-
+            // 3. Calculate the duration for each child task.
             long totalMillis = executionDurationSeconds * 1000L;
 
             long childDurationMillis = Math.max(
@@ -365,10 +438,7 @@ public class TaskExecutionService {
 
             StringBuilder resultBuilder = new StringBuilder();
 
-            // ==========================================
-            // 4. STRUCTURED CONCURRENCY SCOPE
-            // ==========================================
-
+            // 4. Start structured concurrent child tasks.
             try (var scope =
                          new StructuredTaskScope.ShutdownOnFailure()) {
 
@@ -378,24 +448,16 @@ public class TaskExecutionService {
                     final int childIndex = i + 1;
 
                     String subtaskName = switch (i) {
-
                         case 0 -> "DATA_COLLECTION";
-
                         case 1 -> "DATA_PROCESSING";
-
                         case 2 -> "RESULT_GENERATION";
-
                         default -> "PARALLEL_WORK_" + childIndex;
                     };
 
                     String subtaskResult = switch (i) {
-
                         case 0 -> "Collected input data for ";
-
                         case 1 -> "Processed data for ";
-
                         case 2 -> "Generated result for ";
-
                         default -> "Completed parallel work item "
                                 + childIndex + " for ";
                     };
@@ -418,23 +480,16 @@ public class TaskExecutionService {
                         "Total subtasks launched: " + childTasks.size()
                 );
 
-                // ==========================================
-                // 5. WAIT WITH EXECUTION DEADLINE
-                // ==========================================
-
+                // 5. Wait until the execution deadline.
                 Instant deadline = Instant.now()
                         .plusSeconds(executionDurationSeconds);
 
                 scope.joinUntil(deadline);
 
-                // If a child fails, propagate the failure
-                // and shut down unfinished child tasks.
+                // Propagate child failures and shut down unfinished tasks.
                 scope.throwIfFailed();
 
-                // ==========================================
-                // 6. COLLECT CHILD TASK RESULTS
-                // ==========================================
-
+                // 6. Collect all child task results.
                 for (StructuredTaskScope.Subtask<String> childTask
                         : childTasks) {
 
@@ -446,16 +501,17 @@ public class TaskExecutionService {
                 }
             }
 
-            // ==========================================
-            // 7. COMPLETE PARENT TASK
-            // ==========================================
-
+            // 7. Atomically complete the parent task in Redis.
             String result = resultBuilder.toString();
 
-            task.markCompleted(
-                    result,
-                    LocalDateTime.now()
-            );
+            if (!persistCompleted(task, result)) {
+
+                System.out.println(
+                        "Task completion was rejected by Redis: " + taskId
+                );
+
+                return;
+            }
 
             long endTime = System.currentTimeMillis();
 
@@ -474,17 +530,13 @@ public class TaskExecutionService {
 
         } catch (InterruptedException exception) {
 
-            // ==========================================
-            // 8. HANDLE INTERRUPTION / CANCELLATION
-            // ==========================================
-
+            // 8. Handle interruption or cancellation.
             Thread.currentThread().interrupt();
 
             if (task.getStatus() != TaskStatus.CANCELLED) {
-
-                task.markFailed(
-                        "Task execution was interrupted",
-                        LocalDateTime.now()
+                persistFailed(
+                        task,
+                        "Task execution was interrupted"
                 );
             }
 
@@ -494,10 +546,7 @@ public class TaskExecutionService {
 
         } catch (ExecutionException exception) {
 
-            // ==========================================
-            // 9. HANDLE CHILD TASK FAILURE
-            // ==========================================
-
+            // 9. Handle child task failure.
             Throwable cause = exception.getCause();
 
             String errorMessage =
@@ -505,10 +554,7 @@ public class TaskExecutionService {
                             ? cause.getMessage()
                             : "Structured child task failed";
 
-            task.markFailed(
-                    errorMessage,
-                    LocalDateTime.now()
-            );
+            persistFailed(task, errorMessage);
 
             System.err.println(
                     "Structured task failed: " + taskId
@@ -516,14 +562,11 @@ public class TaskExecutionService {
 
         } catch (TimeoutException exception) {
 
-            // ==========================================
-            // 10. HANDLE EXECUTION TIMEOUT
-            // ==========================================
-
-            task.markFailed(
+            // 10. Handle execution timeout.
+            persistFailed(
+                    task,
                     "Task execution timed out after "
-                            + executionDurationSeconds + " seconds",
-                    LocalDateTime.now()
+                            + executionDurationSeconds + " seconds"
             );
 
             System.err.println(
@@ -532,15 +575,12 @@ public class TaskExecutionService {
 
         } catch (Exception exception) {
 
-            // ==========================================
-            // 11. HANDLE UNEXPECTED ERRORS
-            // ==========================================
-
-            task.markFailed(
+            // 11. Handle unexpected errors.
+            persistFailed(
+                    task,
                     exception.getMessage() != null
                             ? exception.getMessage()
-                            : "Unexpected task execution error",
-                    LocalDateTime.now()
+                            : "Unexpected task execution error"
             );
 
             System.err.println(
@@ -551,10 +591,7 @@ public class TaskExecutionService {
 
         } finally {
 
-            // ==========================================
-            // 12. RELEASE OWNED REDIS LOCK
-            // ==========================================
-
+            // 12. Release the Redis lock owned by this execution.
             if (lockAcquired) {
 
                 try {
@@ -572,8 +609,7 @@ public class TaskExecutionService {
                 } catch (Exception exception) {
 
                     System.err.println(
-                            "Redis lock release failed for task: "
-                                    + taskId
+                            "Redis lock release failed for task: " + taskId
                     );
 
                     exception.printStackTrace();
@@ -582,15 +618,14 @@ public class TaskExecutionService {
         }
     }
 
+    // Count the number of child task results.
     private int childTasksCount(String result) {
         return result.isEmpty()
                 ? 0
                 : result.split("\n", -1).length;
     }
 
-
-
-    // Execute an individual child task
+    // Execute an individual child task.
     protected String executeSubtask(
             String subtaskName,
             long durationMillis,
@@ -615,33 +650,40 @@ public class TaskExecutionService {
         return result;
     }
 
-    // Cancel parent task and its structured children
+    // Cancel a task using an atomic Redis status transition.
     public boolean cancelTask(String taskId) {
 
         AgentTask task = getTaskById(taskId);
 
+        // A Future is available only when this JVM owns the execution.
         Future<?> future = taskFutures.get(taskId);
 
         if (future == null) {
             return false;
         }
 
-        TaskStatus previousStatus =
-                task.cancelAndGetPreviousStatus(LocalDateTime.now());
+        // Redis atomically changes QUEUED/RUNNING to CANCELLED.
+        // It returns the previous status, or null if cancellation is rejected.
+        TaskStatus previousStatus = taskRepository.cancelTask(taskId);
 
         if (previousStatus == null) {
             return false;
         }
 
+        // Update the local task object after Redis accepts cancellation.
+        task.cancelAndGetPreviousStatus(LocalDateTime.now());
+
+        // Interrupt the execution and its structured child tasks.
         future.cancel(true);
 
-
+        // Release the local semaphore permit.
         Runnable releasePermit = permitReleasers.remove(taskId);
 
         if (releasePermit != null) {
             releasePermit.run();
         }
 
+        // Release the Redis agent slot.
         Runnable releaseAgentSlot = agentSlotReleasers.remove(taskId);
 
         if (releaseAgentSlot != null) {
@@ -651,10 +693,9 @@ public class TaskExecutionService {
         taskFutures.remove(taskId, future);
 
         return true;
-
     }
 
-    // Retrieve task
+    // Retrieve a task from Redis.
     public AgentTask getTaskById(String taskId) {
 
         AgentTask task = taskRepository.findById(taskId);

@@ -6,7 +6,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest(properties = {
         "app.security.api-token=Zaalima-Test-Token",
-        "app.redis.listener.enabled=false"
+        "app.redis.listener.enabled=false",
+        "spring.grpc.server.port=0"
 })
 class ZaalimaAgentOrchestratorApplicationTests {
 

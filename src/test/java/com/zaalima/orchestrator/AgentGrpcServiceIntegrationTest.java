@@ -15,7 +15,7 @@ import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.CallCredentials.RequestInfo;
 import io.grpc.CallCredentials.MetadataApplier;
-
+import java.util.UUID;
 import java.util.concurrent.Executor;
 
 import org.junit.jupiter.api.AfterAll;
@@ -32,7 +32,8 @@ import static org.junit.jupiter.api.Assertions.*;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 "app.security.api-token=Zaalima-Change-This-To-A-Long-Random-Secret",
-                "app.redis.listener.enabled=false"
+                "app.redis.listener.enabled=false",
+                "spring.grpc.server.port=9092"
         }
 )
 class AgentGrpcServiceIntegrationTest {
@@ -80,7 +81,7 @@ class AgentGrpcServiceIntegrationTest {
     static void setUp() {
 
         channel = ManagedChannelBuilder
-                .forAddress("localhost", 9090)
+                .forAddress("localhost", 9092)
                 .usePlaintext()
                 .build();
 
@@ -102,7 +103,7 @@ class AgentGrpcServiceIntegrationTest {
     @Test
     void shouldRegisterAgentThroughGrpc() {
 
-        String agentId = "GRPC_TEST_001";
+        String agentId = "GRPC_TEST_" + UUID.randomUUID();
 
         AgentRegistrationRequest request =
                 AgentRegistrationRequest.newBuilder()
@@ -122,8 +123,7 @@ class AgentGrpcServiceIntegrationTest {
     @Test
     void shouldRejectDuplicateAgentRegistration() {
 
-        String agentId = "GRPC_DUPLICATE_001";
-
+        String agentId = "GRPC_DUPLICATE_" + UUID.randomUUID();
         AgentRegistrationRequest request =
                 AgentRegistrationRequest.newBuilder()
                         .setAgentId(agentId)

@@ -13,6 +13,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,24 +25,105 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
 
 class StructuredConcurrencyTest {
 
     private AgentRepository agentRepository;
     private TaskRepository taskRepository;
+
     private ExecutorService virtualThreadExecutor;
     private Semaphore taskSemaphore;
+
     private DistributedLockService distributedLockService;
     private LoadBalancerService loadBalancerService;
+
+    // Simulated Redis task storage for unit testing.
+    private Map<String, AgentTask> storedTasks;
 
     private static final int MAX_CONCURRENT_TASKS = 10;
 
     @BeforeEach
     void setUp() {
 
+        // Mock the repositories.
         agentRepository = mock(AgentRepository.class);
-        taskRepository = new TaskRepository();
+        taskRepository = mock(TaskRepository.class);
 
+        // Initialize test-only task storage.
+        storedTasks = new ConcurrentHashMap<>();
+
+        // Simulate saving tasks.
+        when(taskRepository.save(any(AgentTask.class)))
+                .thenAnswer(invocation -> {
+
+                    AgentTask task = invocation.getArgument(0);
+
+                    storedTasks.put(task.getTaskId(), task);
+
+                    return task;
+                });
+
+        // Simulate retrieving tasks.
+        when(taskRepository.findById(anyString()))
+                .thenAnswer(invocation ->
+                        storedTasks.get(invocation.getArgument(0)));
+
+        // Simulate checking task existence.
+        when(taskRepository.existsById(anyString()))
+                .thenAnswer(invocation ->
+                        storedTasks.containsKey(invocation.getArgument(0)));
+
+        // Simulate atomic Redis task-status transitions.
+        when(taskRepository.transitionStatus(
+                anyString(),
+                any(TaskStatus.class),
+                any(TaskStatus.class),
+                nullable(String.class),
+                nullable(String.class),
+                nullable(LocalDateTime.class)
+        )).thenAnswer(invocation -> {
+
+            String taskId = invocation.getArgument(0);
+            TaskStatus expectedStatus = invocation.getArgument(1);
+            TaskStatus newStatus = invocation.getArgument(2);
+            String result = invocation.getArgument(3);
+            String errorMessage = invocation.getArgument(4);
+            LocalDateTime completedAt = invocation.getArgument(5);
+
+            AgentTask storedTask = storedTasks.get(taskId);
+
+            // Ensure the current state matches the expected state.
+            if (storedTask == null
+                    || storedTask.getStatus() != expectedStatus) {
+                return false;
+            }
+
+            // Update the simulated Redis task record.
+            storedTask.setStatus(newStatus);
+
+            if (newStatus == TaskStatus.RUNNING) {
+                storedTask.setResult(null);
+                storedTask.setErrorMessage(null);
+                storedTask.setCompletedAt(null);
+            }
+
+            if (newStatus == TaskStatus.COMPLETED) {
+                storedTask.setResult(result);
+                storedTask.setErrorMessage(null);
+                storedTask.setCompletedAt(completedAt);
+            }
+
+            if (newStatus == TaskStatus.FAILED) {
+                storedTask.setResult(null);
+                storedTask.setErrorMessage(errorMessage);
+                storedTask.setCompletedAt(completedAt);
+            }
+
+            return true;
+        });
+
+        // Create virtual-thread executor.
         virtualThreadExecutor =
                 Executors.newVirtualThreadPerTaskExecutor();
 
@@ -48,12 +132,30 @@ class StructuredConcurrencyTest {
         distributedLockService = mock(DistributedLockService.class);
         loadBalancerService = mock(LoadBalancerService.class);
 
+        // Simulate successful distributed lock acquisition.
         when(distributedLockService.acquireLock(
                 anyString(),
                 anyString(),
                 any(Duration.class)
         )).thenReturn(true);
 
+        // Simulate successful distributed lock release.
+        when(distributedLockService.releaseLock(
+                anyString(),
+                anyString()
+        )).thenReturn(true);
+
+        // Simulate successful Redis agent-slot reservation.
+        when(agentRepository.reserveTaskSlot(
+                anyString(),
+                anyInt()
+        )).thenReturn(true);
+
+        // Simulate successful Redis agent-slot release.
+        when(agentRepository.releaseTaskSlot(anyString()))
+                .thenReturn(true);
+
+        // Create a test agent.
         Agent agent = new Agent(
                 "AGENT101",
                 "ResearchAgent",
@@ -132,19 +234,23 @@ class StructuredConcurrencyTest {
 
                         if (!allChildrenStarted.await(
                                 5, TimeUnit.SECONDS)) {
+
                             throw new IllegalStateException(
                                     "Child tasks did not start in time"
                             );
                         }
 
                         if ("DATA_PROCESSING".equals(subtaskName)) {
+
                             throw new IllegalStateException(
                                     "Simulated processing failure"
                             );
                         }
 
                         try {
+
                             Thread.sleep(10_000);
+
                         } catch (InterruptedException exception) {
 
                             interruptedChildren.incrementAndGet();
@@ -176,7 +282,6 @@ class StructuredConcurrencyTest {
                 "At least one remaining child should be interrupted"
         );
     }
-
 
     @Test
     void shouldFailAndInterruptChildrenWhenExecutionDeadlineExpires()
@@ -216,7 +321,8 @@ class StructuredConcurrencyTest {
                         }
 
                         try {
-                            // Deliberately exceed the one-second deadline.
+
+                            // Deliberately exceed the execution deadline.
                             Thread.sleep(10_000);
 
                         } catch (InterruptedException exception) {
@@ -260,14 +366,14 @@ class StructuredConcurrencyTest {
         );
     }
 
-
     @Test
     void shouldExecuteTwoThousandSubtasksWithinOneScope()
             throws InterruptedException {
 
         final int expectedSubtasks = 2_000;
 
-        AtomicInteger completedChildren = new AtomicInteger(0);
+        AtomicInteger completedChildren =
+                new AtomicInteger(0);
 
         TaskExecutionService service =
                 new TaskExecutionService(
@@ -324,13 +430,16 @@ class StructuredConcurrencyTest {
         System.out.println("Expected subtasks: " + expectedSubtasks);
         System.out.println("Completed subtasks: " + completedChildren.get());
         System.out.println("Execution time: " + executionTimeMillis + " ms");
-        System.out.println("Parent thread is virtual: "
-                + Thread.currentThread().isVirtual());
+
+        System.out.println(
+                "Parent thread is virtual: "
+                        + Thread.currentThread().isVirtual()
+        );
+
         System.out.println("======================================");
     }
 
-
-
+    // Wait until the parent task reaches a terminal state.
     private void waitForTerminalStatus(AgentTask task)
             throws InterruptedException {
 

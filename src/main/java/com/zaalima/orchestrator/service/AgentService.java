@@ -34,15 +34,8 @@ public class AgentService {
         this.agentEventPublisher = agentEventPublisher;
     }
 
-    // Register a new agent
+    // Register a new agent atomically in Redis.
     public Agent registerAgent(AgentDTO agentDTO) {
-
-        if (agentRepository.existsById(agentDTO.getAgentId())) {
-            throw new AgentAlreadyExistsException(
-                    "Agent already exists with ID: "
-                            + agentDTO.getAgentId()
-            );
-        }
 
         Agent agent = new Agent(
                 agentDTO.getAgentId(),
@@ -51,19 +44,27 @@ public class AgentService {
                 agentDTO.getEndpoint()
         );
 
-        Agent savedAgent = agentRepository.save(agent);
+        // Redis Lua script ensures only one instance can register this ID.
+        boolean created = agentRepository.createIfAbsent(agent);
 
-        // Publish registration event to Redis
+        if (!created) {
+            throw new AgentAlreadyExistsException(
+                    "Agent already exists with ID: "
+                            + agentDTO.getAgentId()
+            );
+        }
+
+        // Publish registration event after successful registration.
         agentEventPublisher.publishAgentRegistered(
-                savedAgent.getAgentId(),
-                savedAgent.getAgentName(),
-                savedAgent.getEndpoint()
+                agent.getAgentId(),
+                agent.getAgentName(),
+                agent.getEndpoint()
         );
 
-        return savedAgent;
+        return agent;
     }
 
-    // Get an agent by ID
+    // Retrieve an agent by ID.
     public Agent getAgentById(String agentId) {
 
         Agent agent = agentRepository.findById(agentId);
@@ -77,12 +78,12 @@ public class AgentService {
         return agent;
     }
 
-    // Get all registered agents
+    // Retrieve all registered agents.
     public Map<String, Agent> getAllAgents() {
         return agentRepository.findAll();
     }
 
-    // Execute an agent task using a virtual thread
+    // Execute an agent task using a virtual thread.
     public CompletableFuture<String> executeTask(
             String agentId,
             String taskDescription) {
@@ -103,8 +104,11 @@ public class AgentService {
 
             try {
                 Thread.sleep(3000);
+
             } catch (InterruptedException exception) {
+
                 Thread.currentThread().interrupt();
+
                 throw new RuntimeException(
                         "Agent task was interrupted",
                         exception
