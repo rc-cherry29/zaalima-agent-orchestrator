@@ -31,3 +31,10 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Environment files ###
+.env
+
+### Generated Maven diagnostic files ###
+/effective-pom
+/surefire-debug.log
