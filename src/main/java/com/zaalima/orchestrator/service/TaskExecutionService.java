@@ -43,6 +43,10 @@ public class TaskExecutionService {
     private final DistributedLockService distributedLockService;
     private final LoadBalancerService loadBalancerService;
 
+    // Remote client is injected into the production service.
+    // Null is used only by the backward-compatible test constructors.
+    private final RemoteAgentClient remoteAgentClient;
+
     // Tracks tasks executing inside this JVM.
     private final Map<String, Future<?>> taskFutures =
             new ConcurrentHashMap<>();
@@ -77,11 +81,35 @@ public class TaskExecutionService {
                 taskSemaphore,
                 distributedLockService,
                 loadBalancerService,
-                MIN_STRUCTURED_SUBTASKS
+                MIN_STRUCTURED_SUBTASKS,
+                null
         );
     }
 
-    // Spring-managed constructor with configurable fan-out.
+    // Backward-compatible constructor with configurable fan-out.
+    public TaskExecutionService(
+            AgentRepository agentRepository,
+            TaskRepository taskRepository,
+            @Qualifier("virtualThreadExecutor")
+            ExecutorService virtualThreadExecutor,
+            Semaphore taskSemaphore,
+            DistributedLockService distributedLockService,
+            LoadBalancerService loadBalancerService,
+            int structuredSubtaskCount) {
+
+        this(
+                agentRepository,
+                taskRepository,
+                virtualThreadExecutor,
+                taskSemaphore,
+                distributedLockService,
+                loadBalancerService,
+                structuredSubtaskCount,
+                null
+        );
+    }
+
+    // Spring-managed production constructor.
     @Autowired
     public TaskExecutionService(
             AgentRepository agentRepository,
@@ -91,8 +119,32 @@ public class TaskExecutionService {
             Semaphore taskSemaphore,
             DistributedLockService distributedLockService,
             LoadBalancerService loadBalancerService,
+            RemoteAgentClient remoteAgentClient,
             @Value("${task.structured.subtask-count:3}")
             int structuredSubtaskCount) {
+
+        this(
+                agentRepository,
+                taskRepository,
+                virtualThreadExecutor,
+                taskSemaphore,
+                distributedLockService,
+                loadBalancerService,
+                structuredSubtaskCount,
+                remoteAgentClient
+        );
+    }
+
+    // Internal constructor used by the public constructors.
+    private TaskExecutionService(
+            AgentRepository agentRepository,
+            TaskRepository taskRepository,
+            ExecutorService virtualThreadExecutor,
+            Semaphore taskSemaphore,
+            DistributedLockService distributedLockService,
+            LoadBalancerService loadBalancerService,
+            int structuredSubtaskCount,
+            RemoteAgentClient remoteAgentClient) {
 
         if (structuredSubtaskCount < MIN_STRUCTURED_SUBTASKS
                 || structuredSubtaskCount > MAX_STRUCTURED_SUBTASKS) {
@@ -112,6 +164,7 @@ public class TaskExecutionService {
         this.distributedLockService = distributedLockService;
         this.loadBalancerService = loadBalancerService;
         this.structuredSubtaskCount = structuredSubtaskCount;
+        this.remoteAgentClient = remoteAgentClient;
     }
 
     // Automatically select an agent and submit a task.
@@ -363,7 +416,7 @@ public class TaskExecutionService {
         );
     }
 
-    // Execute the parent task using structured concurrency.
+    // Execute the parent task.
     private void executeTask(
             AgentTask task,
             Agent agent,
@@ -411,99 +464,34 @@ public class TaskExecutionService {
             System.out.println("\n========== TASK STARTED ==========");
             System.out.println("Task ID: " + taskId);
             System.out.println("Agent: " + agent.getAgentName());
-
-            System.out.println(
-                    "Parent Thread: " + Thread.currentThread()
-            );
-
+            System.out.println("Parent Thread: " + Thread.currentThread());
             System.out.println(
                     "Parent is Virtual Thread: "
                             + Thread.currentThread().isVirtual()
             );
 
-            System.out.println(
-                    "Configured Subtask Count: " + structuredSubtaskCount
-            );
+            String result;
 
-            // 3. Calculate the duration for each child task.
-            long totalMillis = executionDurationSeconds * 1000L;
+            // 3. Production execution: send the task to a remote agent.
+            if (remoteAgentClient != null) {
 
-            long childDurationMillis = Math.max(
-                    1L,
-                    totalMillis / structuredSubtaskCount
-            );
-
-            List<StructuredTaskScope.Subtask<String>> childTasks =
-                    new ArrayList<>();
-
-            StringBuilder resultBuilder = new StringBuilder();
-
-            // 4. Start structured concurrent child tasks.
-            try (var scope =
-                         new StructuredTaskScope.ShutdownOnFailure()) {
-
-                // Dynamically fork the configured number of children.
-                for (int i = 0; i < structuredSubtaskCount; i++) {
-
-                    final int childIndex = i + 1;
-
-                    String subtaskName = switch (i) {
-                        case 0 -> "DATA_COLLECTION";
-                        case 1 -> "DATA_PROCESSING";
-                        case 2 -> "RESULT_GENERATION";
-                        default -> "PARALLEL_WORK_" + childIndex;
-                    };
-
-                    String subtaskResult = switch (i) {
-                        case 0 -> "Collected input data for ";
-                        case 1 -> "Processed data for ";
-                        case 2 -> "Generated result for ";
-                        default -> "Completed parallel work item "
-                                + childIndex + " for ";
-                    };
-
-                    // Fork a child task inside the same scope.
-                    StructuredTaskScope.Subtask<String> childTask =
-                            scope.fork(() ->
-                                    executeSubtask(
-                                            subtaskName,
-                                            childDurationMillis,
-                                            subtaskResult
-                                                    + task.getTaskDescription()
-                                    )
-                            );
-
-                    childTasks.add(childTask);
-                }
-
-                System.out.println(
-                        "Total subtasks launched: " + childTasks.size()
+                result = executeRemoteTaskWithStructuredConcurrency(
+                        task,
+                        agent,
+                        executionDurationSeconds
                 );
 
-                // 5. Wait until the execution deadline.
-                Instant deadline = Instant.now()
-                        .plusSeconds(executionDurationSeconds);
+            } else {
 
-                scope.joinUntil(deadline);
-
-                // Propagate child failures and shut down unfinished tasks.
-                scope.throwIfFailed();
-
-                // 6. Collect all child task results.
-                for (StructuredTaskScope.Subtask<String> childTask
-                        : childTasks) {
-
-                    if (resultBuilder.length() > 0) {
-                        resultBuilder.append("\n");
-                    }
-
-                    resultBuilder.append(childTask.get());
-                }
+                // Backward-compatible path for existing structured
+                // concurrency unit tests.
+                result = executeStructuredSubtasks(
+                        task,
+                        executionDurationSeconds
+                );
             }
 
-            // 7. Atomically complete the parent task in Redis.
-            String result = resultBuilder.toString();
-
+            // 4. Atomically complete the parent task in Redis.
             if (!persistCompleted(task, result)) {
 
                 System.out.println(
@@ -516,10 +504,6 @@ public class TaskExecutionService {
             long endTime = System.currentTimeMillis();
 
             System.out.println(
-                    "Total Subtasks Completed: " + childTasksCount(result)
-            );
-
-            System.out.println(
                     "Execution Duration: "
                             + (endTime - startTime) + " ms"
             );
@@ -530,7 +514,7 @@ public class TaskExecutionService {
 
         } catch (InterruptedException exception) {
 
-            // 8. Handle interruption or cancellation.
+            // Handle interruption or cancellation.
             Thread.currentThread().interrupt();
 
             if (task.getStatus() != TaskStatus.CANCELLED) {
@@ -546,7 +530,7 @@ public class TaskExecutionService {
 
         } catch (ExecutionException exception) {
 
-            // 9. Handle child task failure.
+            // Handle local structured child task failure.
             Throwable cause = exception.getCause();
 
             String errorMessage =
@@ -562,10 +546,12 @@ public class TaskExecutionService {
 
         } catch (TimeoutException exception) {
 
-            // 10. Handle execution timeout.
+            // Handle structured execution timeout.
             persistFailed(
                     task,
-                    "Task execution timed out after "
+                    remoteAgentClient != null
+                            ? "Remote task execution timed out"
+                            : "Task execution timed out after "
                             + executionDurationSeconds + " seconds"
             );
 
@@ -575,7 +561,7 @@ public class TaskExecutionService {
 
         } catch (Exception exception) {
 
-            // 11. Handle unexpected errors.
+            // Handle remote communication and unexpected failures.
             persistFailed(
                     task,
                     exception.getMessage() != null
@@ -591,7 +577,7 @@ public class TaskExecutionService {
 
         } finally {
 
-            // 12. Release the Redis lock owned by this execution.
+            // Release the Redis lock owned by this execution.
             if (lockAcquired) {
 
                 try {
@@ -618,6 +604,183 @@ public class TaskExecutionService {
         }
     }
 
+    // Execute remote HTTP dispatch inside a structured task scope.
+    private String executeRemoteTaskWithStructuredConcurrency(
+            AgentTask task,
+            Agent agent,
+            int executionDurationSeconds)
+            throws InterruptedException,
+            ExecutionException,
+            TimeoutException {
+
+        try (var scope =
+                     new StructuredTaskScope.ShutdownOnFailure()) {
+
+            StructuredTaskScope.Subtask<String> remoteTask =
+                    scope.fork(() ->
+                            executeRemoteTask(
+                                    task,
+                                    agent,
+                                    executionDurationSeconds
+                            )
+                    );
+
+            // Allow additional time for network communication.
+            Instant deadline = Instant.now().plusSeconds(
+                    executionDurationSeconds + 30L
+            );
+
+            scope.joinUntil(deadline);
+
+            scope.throwIfFailed();
+
+            return remoteTask.get();
+        }
+    }
+
+    // Execute a task on the selected remote Agent Runtime.
+    private String executeRemoteTask(
+            AgentTask task,
+            Agent agent,
+            int executionDurationSeconds) {
+
+        System.out.println("========== REMOTE AGENT EXECUTION ==========");
+        System.out.println("Agent Name: " + agent.getAgentName());
+        System.out.println("Agent Endpoint: " + agent.getEndpoint());
+
+        RemoteAgentClient.RemoteTaskResponse response =
+                remoteAgentClient.executeTask(
+                        agent,
+                        task.getTaskId(),
+                        task.getTaskDescription(),
+                        executionDurationSeconds
+                );
+
+        if (response == null) {
+            throw new IllegalStateException(
+                    "Remote agent returned an empty response"
+            );
+        }
+
+        if (!"COMPLETED".equalsIgnoreCase(response.status())) {
+            throw new IllegalStateException(
+                    "Remote agent execution did not complete successfully. "
+                            + "Status: " + response.status()
+            );
+        }
+
+        if (response.result() == null) {
+            throw new IllegalStateException(
+                    "Remote agent returned a null task result"
+            );
+        }
+
+        System.out.println(
+                "Remote Agent Name: " + response.agentName()
+        );
+
+        System.out.println(
+                "Remote Execution Time: "
+                        + response.executionTimeMillis() + " ms"
+        );
+
+        System.out.println(
+                "========== REMOTE EXECUTION SUCCESS =========="
+        );
+
+        return response.result();
+    }
+
+    // Execute the existing local structured concurrency workflow.
+    private String executeStructuredSubtasks(
+            AgentTask task,
+            int executionDurationSeconds)
+            throws InterruptedException,
+            ExecutionException,
+            TimeoutException {
+
+        long totalMillis = executionDurationSeconds * 1000L;
+
+        long childDurationMillis = Math.max(
+                1L,
+                totalMillis / structuredSubtaskCount
+        );
+
+        List<StructuredTaskScope.Subtask<String>> childTasks =
+                new ArrayList<>();
+
+        StringBuilder resultBuilder = new StringBuilder();
+
+        System.out.println(
+                "Configured Subtask Count: " + structuredSubtaskCount
+        );
+
+        // Start concurrent child tasks inside one structured scope.
+        try (var scope =
+                     new StructuredTaskScope.ShutdownOnFailure()) {
+
+            for (int i = 0; i < structuredSubtaskCount; i++) {
+
+                final int childIndex = i + 1;
+
+                String subtaskName = switch (i) {
+                    case 0 -> "DATA_COLLECTION";
+                    case 1 -> "DATA_PROCESSING";
+                    case 2 -> "RESULT_GENERATION";
+                    default -> "PARALLEL_WORK_" + childIndex;
+                };
+
+                String subtaskResult = switch (i) {
+                    case 0 -> "Collected input data for ";
+                    case 1 -> "Processed data for ";
+                    case 2 -> "Generated result for ";
+                    default -> "Completed parallel work item "
+                            + childIndex + " for ";
+                };
+
+                StructuredTaskScope.Subtask<String> childTask =
+                        scope.fork(() ->
+                                executeSubtask(
+                                        subtaskName,
+                                        childDurationMillis,
+                                        subtaskResult
+                                                + task.getTaskDescription()
+                                )
+                        );
+
+                childTasks.add(childTask);
+            }
+
+            System.out.println(
+                    "Total subtasks launched: " + childTasks.size()
+            );
+
+            Instant deadline = Instant.now()
+                    .plusSeconds(executionDurationSeconds);
+
+            scope.joinUntil(deadline);
+
+            scope.throwIfFailed();
+
+            for (StructuredTaskScope.Subtask<String> childTask
+                    : childTasks) {
+
+                if (resultBuilder.length() > 0) {
+                    resultBuilder.append("\n");
+                }
+
+                resultBuilder.append(childTask.get());
+            }
+        }
+
+        System.out.println(
+                "Total Subtasks Completed: "
+                        + childTasksCount(resultBuilder.toString())
+        );
+
+        return resultBuilder.toString();
+    }
+
     // Count the number of child task results.
     private int childTasksCount(String result) {
         return result.isEmpty()
@@ -625,7 +788,7 @@ public class TaskExecutionService {
                 : result.split("\n", -1).length;
     }
 
-    // Execute an individual child task.
+    // Execute an individual local child task.
     protected String executeSubtask(
             String subtaskName,
             long durationMillis,
@@ -663,17 +826,16 @@ public class TaskExecutionService {
         }
 
         // Redis atomically changes QUEUED/RUNNING to CANCELLED.
-        // It returns the previous status, or null if cancellation is rejected.
-        TaskStatus previousStatus = taskRepository.cancelTask(taskId);
+        TaskStatus previousStatus =
+                taskRepository.cancelTask(taskId);
 
         if (previousStatus == null) {
             return false;
         }
 
-        // Update the local task object after Redis accepts cancellation.
         task.cancelAndGetPreviousStatus(LocalDateTime.now());
 
-        // Interrupt the execution and its structured child tasks.
+        // Interrupt the local execution.
         future.cancel(true);
 
         // Release the local semaphore permit.
