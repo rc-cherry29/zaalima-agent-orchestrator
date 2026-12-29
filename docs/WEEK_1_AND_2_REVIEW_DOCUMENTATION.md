@@ -1,269 +1,1317 @@
-# High-Concurrency Autonomous Agent Orchestrator
-## Week 1 & Week 2 Project Review Documentation
+# HIGH-CONCURRENCY AUTONOMOUS AGENT ORCHESTRATOR
+
+## WEEK 1 & WEEK 2 PROJECT REVIEW DOCUMENTATION
 
 **Organization:** Zaalima Development Pvt. Ltd.  
 **Project:** High-Concurrency Autonomous Agent Orchestrator  
-**Review period:** Week 1 and Week 2  
-**Technology baseline:** Java 21, Spring Boot, Redis, REST, gRPC, Docker  
-**Document purpose:** Explain the work completed, the architecture implemented, the verification performed, and the current limitations for the Week 1 & 2 review.
+- **Review Period:** Week 1 and Week 2
+- **Technology Stack:** Java 21, Spring Boot, Redis, REST, gRPC, Docker, Maven
+**Repository:** https://github.com/rc-cherry29/zaalima-agent-orchestrator
+
+**Document Purpose:** Explain the objectives, architecture, implementation, component responsibilities, operational workflow, demonstration commands, testing evidence and current limitations of the first two development weeks.
 
 ---
 
-## 1. Executive Summary
+# 1. EXECUTIVE SUMMARY
 
-The High-Concurrency Autonomous Agent Orchestrator is a backend application designed to register autonomous agents, accept tasks, select an available agent, and coordinate task execution across orchestrator instances. The project explores Java 21 concurrency features and distributed coordination using Redis.
+The High-Concurrency Autonomous Agent Orchestrator is a backend application designed to register autonomous agents, accept tasks, select available agents and coordinate task execution across multiple orchestrator instances.
 
-During the first two weeks, the implementation established the Spring Boot application, agent registration interfaces, virtual-thread execution support, task orchestration foundations, Redis-backed shared state, Redis Pub/Sub event publication, distributed locking, and load-balancing logic. REST is used for HTTP-based interaction, while gRPC provides a separate agent-registration interface.
+The project explores Java 21 concurrency features and distributed coordination using Redis.
 
-The project is a learning and demonstration implementation. Its current results should be presented accurately: local tests and a 100-request HTTP benchmark have been reported as successful, while the 10,000-concurrent-connection target has not been verified on the available laptop. The 10K figure is therefore a target for a suitable test environment, not a demonstrated result.
+During Week 1, the implementation established the Spring Boot application, Java 21 Virtual Thread execution support, REST APIs for agent registration and management, and a gRPC interface for agent registration.
 
-## 2. Problem Statement
+During Week 2, the implementation introduced Structured Concurrency, Redis-backed shared agent and task storage, Redis Pub/Sub event publication, distributed locking, utilization-based load balancing and task-slot reservation.
 
-A conventional thread-per-request approach can become resource-intensive when a backend must handle many concurrent, I/O-bound agent workflows. An orchestrator also needs to coordinate work across more than one application instance without relying only on in-memory state.
+The application follows a layered architecture consisting of controllers, services and repositories. REST and gRPC provide communication interfaces, while Redis provides shared state and coordination between orchestrator instances.
 
-The project addresses these learning objectives:
+The project is currently a learning and demonstration implementation. The reported local HTTP benchmark covered 100 requests, and a Structured Concurrency test demonstrated 2,000 child tasks under one scope. The target of 10,000 concurrent connections has not yet been verified.
 
-- Explore Java 21 Virtual Threads for lightweight concurrent task handling.
-- Use Structured Concurrency to group related child tasks under a parent task.
-- Provide REST and gRPC interfaces for agent registration and task operations.
-- Store shared agent and task information in Redis so multiple orchestrator instances can access common state.
-- Use Redis atomic operations and distributed locks to coordinate shared resources.
-- Select agent nodes using utilization information and available task capacity.
+# 2. PROBLEM STATEMENT
 
-## 3. Objectives and Week-wise Scope
+A conventional thread-per-request approach can become resource-intensive when a backend must handle a large number of concurrent I/O-bound operations.
 
-### 3.1 Week 1 objectives
+An autonomous agent orchestration system also needs to coordinate tasks across multiple application instances without depending exclusively on local in-memory data.
+
+For example, consider a system containing multiple autonomous agents:
+
+- Research Agent
+- Data Processing Agent
+- Monitoring Agent
+- Reporting Agent
+
+When a user submits a task, the orchestrator must identify an eligible agent, check its availability, coordinate task execution and maintain the task status.
+
+If several clients submit tasks simultaneously, the system must prevent resource conflicts and avoid overloading individual agents.
+
+The project addresses these requirements through:
+
+1. Java 21 Virtual Threads for lightweight concurrent execution.
+2. Structured Concurrency for coordinating related child tasks.
+3. REST and gRPC interfaces for application communication.
+4. Redis for shared agent and task information.
+5. Redis Lua scripts for atomic state updates and task-slot reservation.
+6. Distributed locking to coordinate access to shared resources.
+7. Load balancing to select eligible and less-utilized agents.
+
+# 3. PROJECT OBJECTIVES AND WEEK-WISE SCOPE
+
+## 3.1 Week 1 – Backend and Concurrency Foundation
 
 1. Establish the Spring Boot backend using Java 21.
-2. Enable virtual-thread support for request handling and task execution.
+2. Enable Java Virtual Threads for task execution and Spring request handling.
 3. Create REST APIs for agent registration and management.
 4. Define a gRPC service for agent registration.
-5. Establish the repository and branch-management workflow, including required signed commits and protected default branch rules.
+5. Implement the controller-service-repository architecture.
+6. Establish the GitHub repository and signed-commit workflow.
 
-### 3.2 Week 2 objectives
+## 3.2 Week 2 – Distributed Coordination and Task Management
 
 1. Introduce Structured Concurrency for grouped task execution.
 2. Add Redis-backed shared agent and task state.
 3. Publish agent-registration events using Redis Pub/Sub.
-4. Implement Redis-based distributed lock acquisition and owner-checked release.
-5. Add agent selection and task-slot reservation logic.
-6. Establish foundational concurrency tests and demonstrations.
+4. Implement Redis distributed lock acquisition and owner-checked release.
+5. Implement agent selection using utilization metrics.
+6. Add Redis-based task-slot reservation and release.
+7. Implement foundational concurrency and integration tests.
 
-## 4. Technology Stack
+# 4. TECHNOLOGY STACK
 
 | Technology | Role in the project |
 |---|---|
-| Java 21 | Main programming language and concurrency runtime |
-| Spring Boot | Application framework and dependency management |
-| Spring Web MVC | REST endpoints |
-| Spring gRPC | gRPC server integration |
-| Java Virtual Threads | Lightweight thread-per-task execution model |
-| Structured Concurrency (preview API) | Grouping and managing related child tasks |
-| Redis | Shared agent/task state, counters, locks and Pub/Sub |
-| Resilience4j | Bulkhead and circuit-breaker protection around Redis lock acquisition |
-| Maven | Build and dependency management |
-| Docker Compose | Local multi-instance application and Redis environment |
-| JUnit / Spring test support | Automated testing |
+| Java 21 | Main programming language and concurrency runtime for the backend. |
+| Spring Boot | Provides the application framework, dependency injection and backend configuration. |
+| Spring Web MVC | Exposes REST endpoints for agent and task operations. |
+| Spring gRPC | Provides Remote Procedure Call communication for agent registration. |
+| Java Virtual Threads | Enables lightweight thread-per-task execution for concurrent I/O-bound workloads. |
+| Structured Concurrency | Coordinates the lifecycle, completion and failure of related child tasks. |
+| Redis | Stores shared agent and task information and provides distributed coordination. |
+| Redis Pub/Sub | Broadcasts agent-registration events to subscribed application instances. |
+| Redis Lua Scripts | Executes related Redis operations atomically. |
+| Resilience4j | Provides circuit-breaker and bulkhead protection for Redis lock acquisition. |
+| Maven | Manages project dependencies, compilation, testing and packaging. |
+| Docker Compose | Starts multiple orchestrator instances and Redis in a local environment. |
+| JUnit 5 | Provides automated unit and integration testing. |
+| Jackson | Serializes Java objects into JSON and deserializes JSON into Java objects. |
 
-**Version note:** The current `pom.xml` declares Spring Boot `4.2.0` and Java `21`, and enables Java preview features. The original Week 1 brief referred to Spring Boot 3. This difference should be confirmed with the project mentor and documented as an implementation-version choice. Do not describe the current project as Spring Boot 3 unless the build is changed accordingly.
+## 4.1 Technology Version Note
 
-## 5. High-Level System Architecture
+The current `pom.xml` declares:
 
-The application has two main orchestrator instances that can use a shared Redis service. Each instance exposes HTTP and gRPC interfaces. Redis provides shared state and coordination between instances.
+- Java: 21
+- Spring Boot: 4.2.0
+- Java preview features: Enabled
+
+The original Week 1 brief referred to Spring Boot 3. The current implementation uses Spring Boot 4.2.0. This version difference should be discussed with the project mentor and documented as an implementation-version choice.
+
+The current project must not be described as Spring Boot 3 unless its build configuration is changed accordingly.
+
+# 5. HIGH-LEVEL SYSTEM ARCHITECTURE
+
+The application consists of two orchestrator instances connected to one shared Redis service.
+
+Each orchestrator instance exposes HTTP and gRPC communication interfaces. Both instances use Redis to access shared agent information, task information, locks and task-slot counters.
+
+## 5.1 Architecture Diagram
 
 ```text
-                 REST Client / Agent Client
-                           |
-             +-------------+-------------+
-             |                           |
-      Orchestrator Node 1          Orchestrator Node 2
-       HTTP :8080                    HTTP :8081
-       gRPC :9090                    gRPC :9091
-             |                           |
-             +-------------+-------------+
-                           |
-                  Shared Redis 7
-          +----------------+----------------+
-          |                |                |
-      Agent data       Task data       Lock keys /
-      and indexes      and indexes     slot counters
+                     CLIENT APPLICATIONS
+                             |
+                    REST API / gRPC API
+                             |
+             +---------------+---------------+
+             |                               |
+             v                               v
+     ORCHESTRATOR NODE 1             ORCHESTRATOR NODE 2
+       HTTP :8080                      HTTP :8080
+       gRPC :9090                      gRPC :9090
+             |                               |
+             +---------------+---------------+
+                             |
+                             v
+                       SHARED REDIS
+                         Redis 7
+                             |
+          +------------------+------------------+
+          |                  |                  |
+          v                  v                  v
+      AGENT DATA          TASK DATA         LOCK DATA
+      Agent records       Task records      Lock keys
+      Agent index         Task index        Owner tokens
+      Slot counters       Task status       TTL values
           |
-      Redis Pub/Sub
+          v
+       REDIS PUB/SUB
        agent-events
+          |
+          +---------------------------+
+          |                           |
+          v                           v
+     Subscriber 1                Subscriber 2
 ```
 
-The diagram represents the configured local multi-instance environment. It does not imply that a production-grade high-availability deployment or 10K load test has been completed.
+The diagram represents the local multi-instance environment. It does not imply that a production-grade high-availability deployment or a 10,000-connection benchmark has been completed.
 
-### 5.1 Main request flow
+## 5.2 Current Host Port Mapping
 
-1. A client sends an agent-registration or task request to an orchestrator instance.
-2. The controller validates and forwards the request to the appropriate service.
-3. The service applies business rules and accesses the repository.
-4. Redis stores shared state or performs an atomic coordination operation.
-5. For automatic task submission, the load balancer selects an eligible agent and reserves a task slot.
-6. The task execution service coordinates task execution and updates task status.
-7. An agent-registration event can be published to the Redis `agent-events` channel.
-8. The API returns the result or an appropriate error response.
+The current Docker Compose configuration uses the following host ports:
 
-## 6. Component and Class Responsibilities
+| Component | Host Port | Container Port |
+|---|---:|---:|
+| Orchestrator 1 HTTP | 18080 | 8080 |
+| Orchestrator 1 gRPC | 19090 | 9090 |
+| Orchestrator 2 HTTP | 8083 | 8080 |
+| Orchestrator 2 gRPC | 9091 | 9090 |
+| Redis | 6379 | 6379 |
 
-### 6.1 Application configuration
+Both orchestrator containers use the same internal application ports but are exposed through different host ports.
 
-| Class | Responsibility |
+# 6. COMPONENT ROLES AND RESPONSIBILITIES
+
+The application follows a layered architecture. Each layer has a separate responsibility.
+
+## 6.1 Controller Layer
+
+| Component | Responsibility |
 |---|---|
-| `ZaalimaAgentOrchestratorApplication` | Spring Boot application entry point |
-| `VirtualThreadConfig` | Creates a virtual-thread-per-task `ExecutorService` |
-| `TaskConcurrencyConfig` | Creates a semaphore using `task.max-concurrent` |
-| `RedisConfig` | Configures the Redis Pub/Sub topic and listener container |
-| `SecurityConfig` | Configures the HTTP security filter chain |
-| `ApiTokenAuthenticationFilter` | Validates the configured API token for protected HTTP requests |
+| AgentController | Receives REST requests for agent registration, retrieval and listing. |
+| TaskController | Receives task submission, automatic dispatch, status retrieval and cancellation requests. |
+| BenchmarkController | Provides controlled HTTP benchmark endpoints. |
+| AgentGrpcService | Implements the gRPC agent-registration operation. |
 
-The virtual-thread executor is created using `Executors.newVirtualThreadPerTaskExecutor()`. The task semaphore provides a separate concurrency limit; virtual threads do not remove the need for application-level resource limits.
+The controller layer is responsible for receiving requests, validating input and forwarding operations to the appropriate service.
 
-### 6.2 REST controllers
+## 6.2 Service Layer
 
-| Controller | Main responsibility |
+| Component | Responsibility |
 |---|---|
-| `AgentController` | HTTP endpoints for registering, retrieving and listing agents |
-| `TaskController` | HTTP endpoints for submitting tasks, automatic task submission, retrieving task status and requesting cancellation |
-| `BenchmarkController` | Internal benchmark endpoints for holding requests and reading/resetting benchmark statistics |
+| AgentService | Registers agents and handles agent-related business operations. |
+| TaskExecutionService | Coordinates task submission, execution, status changes and cancellation. |
+| LoadBalancerService | Selects suitable agents according to utilization and available capacity. |
+| DistributedLockService | Acquires and releases Redis distributed locks using owner tokens. |
 
-The benchmark controller is conditional and intended for controlled performance experiments. It should not be exposed publicly in a production deployment.
+The service layer contains the application's main business logic.
 
-### 6.3 Services
+## 6.3 Repository Layer
 
-| Service | Main responsibility |
+| Component | Responsibility |
 |---|---|
-| `AgentService` | Agent registration, lookup and basic agent-related operations |
-| `TaskExecutionService` | Task submission, execution coordination, task status handling and cancellation |
-| `LoadBalancerService` | Selects an eligible agent using utilization score and can reserve a Redis task slot |
-| `DistributedLockService` | Acquires and releases Redis distributed locks using owner tokens |
+| AgentRepository | Stores, retrieves and indexes agent records in Redis. |
+| TaskRepository | Stores task records and manages task-status transitions in Redis. |
 
-`TaskExecutionService` is the central task workflow service. It uses the configured virtual-thread executor and Structured Concurrency functionality. Its implementation also manages task execution resources and status transitions.
+The repository layer abstracts Redis storage operations from the service layer.
 
-### 6.4 Redis repositories
+## 6.4 Configuration Layer
 
-**AgentRepository**
-- Stores agent records in Redis.
-- Maintains an agent index.
-- Supports lookup and listing.
-- Uses Redis Lua scripts for atomic agent creation and task-slot reservation/release.
+| Component | Responsibility |
+|---|---|
+| VirtualThreadConfig | Creates the virtual-thread-per-task executor. |
+| TaskConcurrencyConfig | Creates the Semaphore used to limit concurrent tasks. |
+| RedisConfig | Configures the Redis Pub/Sub topic and subscriber listener container. |
+| SecurityConfig | Configures the HTTP security filter chain. |
+| ApiTokenAuthenticationFilter | Validates API tokens for protected HTTP requests. |
+| GrpcAuthenticationInterceptor | Validates authentication metadata on gRPC requests. |
 
-**TaskRepository**
-- Stores task records and maintains a task index.
-- Retrieves task records and lists.
-- Uses Lua scripts to perform guarded task status transitions and cancellation operations.
+## 6.5 Messaging Layer
 
-The Lua scripts execute on Redis as atomic operations. This is important because separate orchestrator instances may attempt to update the same shared state concurrently.
+| Component | Responsibility |
+|---|---|
+| AgentEventPublisher | Publishes agent-registration events to Redis. |
+| AgentEventSubscriber | Receives and logs events from Redis Pub/Sub. |
 
-### 6.5 gRPC
+The current subscriber receives and logs messages. Application-specific downstream event processing remains future work.
 
-The Protocol Buffers definition is in `src/main/proto/agent_service.proto`.
+# 7. COMPLETE APPLICATION WORKFLOW
 
-It defines:
-- `AgentService`
-- `RegisterAgent` RPC
-- `AgentRegistrationRequest` containing agent ID, name and endpoint
-- `AgentRegistrationResponse` containing agent ID, message and success flag
+This section explains how the components work together when the system receives a request.
 
-`AgentGrpcService` implements the generated gRPC service and delegates registration to `AgentService`. `GrpcAuthenticationInterceptor` provides the gRPC authentication interception point.
+## 7.1 Agent Registration Workflow
 
-### 6.6 Messaging
+```text
+Client sends agent-registration request
+                 |
+                 v
+          AgentController
+                 |
+                 v
+            AgentService
+                 |
+                 v
+          AgentRepository
+                 |
+                 v
+               Redis
+                 |
+                 v
+       Agent registration saved
+                 |
+                 v
+        AgentEventPublisher
+                 |
+                 v
+        Redis agent-events channel
+                 |
+                 v
+        AgentEventSubscriber
+                 |
+                 v
+          API response
+```
 
-`AgentEventPublisher` serializes an agent-registration event and publishes it to the Redis channel `agent-events`. The event includes the event type, agent ID, agent name, endpoint and timestamp.
+Steps:
 
-`AgentEventSubscriber` receives messages from the channel and currently logs the received payload. Business event handling is not yet implemented. Therefore, the accurate description is that event publication and subscriber delivery plumbing are present, while downstream event processing remains future work.
+1. A client sends an agent-registration request through REST or gRPC.
+2. The controller or gRPC service validates the request.
+3. The request is forwarded to `AgentService`.
+4. `AgentService` creates an Agent entity with ACTIVE status.
+5. `AgentRepository` atomically registers the agent in Redis.
+6. Duplicate agent IDs are rejected.
+7. After successful registration, `AgentEventPublisher` publishes an event.
+8. Redis delivers the message to active subscribers.
+9. The registration response is returned to the client.
 
-### 6.7 Concurrency demonstration classes
+## 7.2 Automatic Task Submission Workflow
 
-The `executor` package contains demonstration and comparison classes:
-- `ConcurrencyBenchmarkDemo`
-- `ThreadComparisonDemo`
-- `VirtualThreadDemo`
+```text
+Client submits a task
+          |
+          v
+     TaskController
+          |
+          v
+  TaskExecutionService
+          |
+          v
+ Acquire local Semaphore permit
+          |
+          v
+    LoadBalancerService
+          |
+          v
+ Select eligible agent
+          |
+          v
+ Reserve Redis agent task slot
+          |
+          v
+      Generate Task ID
+          |
+          v
+  Save task with QUEUED status
+          |
+          v
+   Execute using executor
+          |
+          v
+ Acquire Redis distributed lock
+          |
+          v
+  Change status to RUNNING
+          |
+          v
+    Coordinate execution
+          |
+          v
+ Update status to COMPLETED / FAILED
+          |
+          v
+ Release lock and task resources
+          |
+          v
+ Return task status to client
+```
 
-These support learning and demonstration of thread models. They should be distinguished from the core production request/task workflow.
+The exact execution path depends on the application version. The current production `TaskExecutionService` uses remote Agent Runtime dispatch, added during Week 3. The original Week 1–2 local Structured Concurrency demonstration is retained in the test-oriented execution path.
 
-## 7. Key Implementation Concepts
+# 8. WEEK 1 IMPLEMENTATION DETAILS
 
-### 7.1 Virtual Threads
+## 8.1 Spring Boot Application Setup
 
-Virtual Threads are lightweight threads managed by the Java runtime. They are useful for applications that have many tasks which spend time waiting for I/O. The project configures a virtual-thread-per-task executor and enables Spring's virtual-thread support for request handling.
+**Main source file:**
 
-Virtual Threads do not automatically make CPU-bound work faster and do not replace limits on database, Redis, network or downstream-agent capacity.
+`src/main/java/com/zaalima/orchestrator/ZaalimaAgentOrchestratorApplication.java`
 
-### 7.2 Structured Concurrency
+Purpose:
 
-Structured Concurrency treats related child tasks as a unit within a parent task scope. It makes the lifetime and outcome of child tasks easier to coordinate.
+The Spring Boot entry point initializes the application context, discovers components and starts the embedded web server.
 
-The project uses Java's preview Structured Concurrency API, so the JVM and compiler are configured with preview-feature support. The configured child-task count is `task.structured.subtask-count=3`.
+Main responsibilities:
 
-### 7.3 Redis shared state
+- Initialize the Spring application.
+- Configure dependency injection.
+- Discover controllers, services and repositories.
+- Start the application server.
+- Initialize configured Redis and gRPC components.
 
-Redis is used to hold agent and task records and indexes. This allows multiple orchestrator instances to access shared state rather than depending solely on local Java maps.
+## 8.2 Virtual Thread Implementation
 
-### 7.4 Redis distributed locking
+**Source file:**
 
-The lock service uses a key prefix `zaalima:lock:` and attempts to create a lock with a unique owner token and an expiry duration. Acquisition uses Redis `SET`-if-absent semantics with expiry. Release uses a Lua script that deletes the lock only when the stored owner token matches the caller's token.
+`src/main/java/com/zaalima/orchestrator/config/VirtualThreadConfig.java`
 
-This owner check prevents one client from deleting a lock acquired by another client. The lock has a TTL, so it can expire if the owner stops running. Lock renewal and fencing-token mechanisms are not described as implemented features in this review.
+Implementation:
 
-### 7.5 Load balancing and slot reservation
+```java
+@Configuration
+public class VirtualThreadConfig {
 
-The load balancer filters out offline agents, calculates a utilization score using CPU, memory and active task count, and prefers the least-utilized eligible agent. The reservation path attempts to reserve a task slot in Redis before returning the selected agent.
+    @Bean(name = "virtualThreadExecutor", destroyMethod = "close")
+    public ExecutorService virtualThreadExecutor() {
 
-This is a foundational load-balancing approach. It should not be described as a complete production scheduler with health-aware routing, queue fairness or adaptive capacity unless those features are added and tested.
+        return Executors.newVirtualThreadPerTaskExecutor();
+    }
+}
+```
 
-## 8. Configuration and Local Execution
+Application configuration:
 
-### 8.1 Important configuration values
+```properties
+spring.threads.virtual.enabled=true
+spring.main.keep-alive=true
+```
 
-| Property | Current value / source | Meaning |
+Explanation:
+
+`@Configuration` marks the class as a Spring configuration class.
+
+`@Bean` registers the executor as a Spring-managed bean.
+
+`Executors.newVirtualThreadPerTaskExecutor()` creates an executor that starts a new Virtual Thread for each submitted task.
+
+`destroyMethod = "close"` ensures the executor is closed during application shutdown.
+
+Functionality:
+
+When multiple tasks are submitted, the executor allows them to run using lightweight Virtual Threads.
+
+Virtual Threads are particularly useful for I/O-bound operations such as waiting for HTTP responses or Redis communication. They do not automatically improve CPU-bound processing speed.
+
+## 8.3 Semaphore-Based Concurrency Control
+
+**Source file:**
+
+`src/main/java/com/zaalima/orchestrator/config/TaskConcurrencyConfig.java`
+
+Implementation:
+
+```java
+@Configuration
+public class TaskConcurrencyConfig {
+
+    @Bean
+    public Semaphore taskSemaphore(
+            @Value("${task.max-concurrent:10}")
+            int maxConcurrentTasks) {
+
+        if (maxConcurrentTasks <= 0) {
+            throw new IllegalArgumentException(
+                "Maximum concurrent tasks must be greater than zero"
+            );
+        }
+
+        return new Semaphore(maxConcurrentTasks);
+    }
+}
+```
+
+Configuration:
+
+```properties
+task.max-concurrent=10
+```
+
+Explanation:
+
+A Semaphore controls the number of tasks that can enter a particular execution workflow.
+
+The application initially has ten available permits.
+
+When a task starts, it acquires one permit using `tryAcquire()`.
+
+When the task finishes, the permit is returned using `release()`.
+
+If no permit is available, the application rejects the new task rather than allowing the configured limit to be exceeded.
+
+Virtual Threads and Semaphore solve different problems:
+
+- Virtual Threads reduce the cost of managing concurrent execution.
+- Semaphore limits the number of tasks allowed into the protected workflow.
+
+## 8.4 REST API Implementation
+
+**Source files:**
+
+- `controller/AgentController.java`
+- `dto/AgentDTO.java`
+- `service/AgentService.java`
+- `repository/AgentRepository.java`
+
+Agent registration request:
+
+```json
+{
+  "agentId": "AGENT-001",
+  "agentName": "ResearchAgent",
+  "endpoint": "http://localhost:9001"
+}
+```
+
+Main endpoint:
+
+```http
+POST /api/agents
+```
+
+Additional endpoints:
+
+```http
+GET /api/agents
+GET /api/agents/{agentId}
+```
+
+Explanation:
+
+`AgentController` receives the REST request and validates the request DTO.
+
+`AgentService` creates the Agent entity, checks for duplicate registration and applies business rules.
+
+`AgentRepository` stores the agent record in Redis.
+
+The controller returns the registered agent to the client.
+
+The REST API also supports retrieving an individual agent and listing registered agents.
+
+## 8.5 gRPC Implementation
+
+**Source file:**
+
+`src/main/proto/agent_service.proto`
+
+The Protocol Buffers definition specifies:
+
+- AgentService
+- RegisterAgent RPC
+- AgentRegistrationRequest
+- AgentRegistrationResponse
+
+Example service definition:
+
+```protobuf
+syntax = "proto3";
+
+package agent;
+
+service AgentService {
+
+    rpc RegisterAgent (
+        AgentRegistrationRequest
+    ) returns (
+        AgentRegistrationResponse
+    );
+}
+
+message AgentRegistrationRequest {
+
+    string agent_id = 1;
+    string agent_name = 2;
+    string endpoint = 3;
+}
+
+message AgentRegistrationResponse {
+
+    string agent_id = 1;
+    string message = 2;
+    bool success = 3;
+}
+```
+
+Implementation file:
+
+`grpc/AgentGrpcService.java`
+
+Explanation:
+
+The Protocol Buffers definition acts as the communication contract.
+
+The build generates Java classes and gRPC stubs.
+
+`AgentGrpcService` implements the generated service and delegates registration to the existing `AgentService`.
+
+This approach avoids duplicating business logic between REST and gRPC.
+
+## 8.6 Authentication Implementation
+
+REST authentication:
+
+- `SecurityConfig.java`
+- `ApiTokenAuthenticationFilter.java`
+
+gRPC authentication:
+
+- `GrpcAuthenticationInterceptor.java`
+
+The client sends a Bearer token in the Authorization header or gRPC metadata.
+
+The authentication component validates the token against the configured application token.
+
+Requests without valid credentials are rejected.
+
+This provides a basic token-based authentication mechanism for protected application endpoints.
+
+# 9. WEEK 2 IMPLEMENTATION DETAILS
+
+## 9.1 Redis Shared-State Implementation
+
+Redis is used to store agent and task information so that multiple orchestrator instances can access the same data.
+
+### AgentRepository
+
+Source file:
+
+`repository/AgentRepository.java`
+
+Redis key structure:
+
+```text
+zaalima:agents:<AGENT_ID>
+zaalima:agents:index
+zaalima:agent-slots:<AGENT_ID>
+```
+
+Responsibilities:
+
+1. Store agent records in JSON format.
+2. Maintain a Redis Set containing registered agent IDs.
+3. Retrieve individual agents.
+4. Retrieve all registered agents.
+5. Initialize and maintain task-slot counters.
+6. Reserve and release agent task slots atomically.
+
+### TaskRepository
+
+Source file:
+
+`repository/TaskRepository.java`
+
+Redis key structure:
+
+```text
+zaalima:tasks:<TASK_ID>
+zaalima:tasks:index
+```
+
+Responsibilities:
+
+1. Store task records.
+2. Maintain a task index.
+3. Retrieve task information.
+4. Update task status.
+5. Perform guarded status transitions.
+6. Cancel eligible tasks.
+
+### Why Redis Lua Scripts Are Used
+
+Redis executes Lua scripts atomically.
+
+For example, agent registration must prevent two application instances from registering the same agent ID simultaneously.
+
+The registration script:
+
+```lua
+if redis.call('EXISTS', KEYS[1]) == 1 then
+    return 0
+end
+
+redis.call('SET', KEYS[1], ARGV[1])
+redis.call('SET', KEYS[3], 0)
+redis.call('SADD', KEYS[2], ARGV[2])
+
+return 1
+```
+
+This script:
+
+1. Checks whether the agent already exists.
+2. Stores the agent JSON.
+3. Initializes the task-slot counter.
+4. Adds the agent ID to the index.
+
+Because the operation executes atomically in Redis, another instance cannot interleave its commands into the middle of this script.
+
+## 9.2 Redis Pub/Sub Implementation
+
+Source files:
+
+- `messaging/AgentEventPublisher.java`
+- `messaging/AgentEventSubscriber.java`
+- `config/RedisConfig.java`
+
+Channel:
+
+```text
+agent-events
+```
+
+Publisher workflow:
+
+1. Successful agent registration triggers an event.
+2. The event contains event type, agent ID, agent name, endpoint and timestamp.
+3. Jackson converts the event object into JSON.
+4. Redis publishes the JSON message to `agent-events`.
+
+Subscriber workflow:
+
+1. The subscriber listens to the Redis channel.
+2. Redis delivers published messages to active subscribers.
+3. The subscriber reads the message body.
+4. The current implementation logs the event payload.
+
+Important limitation:
+
+The current subscriber demonstrates event reception and logging. Application-specific downstream event processing has not been implemented.
+
+Redis Pub/Sub is not a durable message queue. Subscribers can miss messages while disconnected.
+
+## 9.3 Structured Concurrency Implementation
+
+Source file:
+
+`service/TaskExecutionService.java`
+
+Configuration:
+
+```properties
+task.structured.subtask-count=3
+```
+
+Purpose:
+
+Structured Concurrency treats related child tasks as a group under one parent task.
+
+Example parent task:
+
+```text
+Parent Task
+    |
+    +---- Data Collection
+    |
+    +---- Data Processing
+    |
+    +---- Result Generation
+```
+
+The project uses:
+
+```java
+try (var scope =
+        new StructuredTaskScope.ShutdownOnFailure()) {
+
+    var childTask1 = scope.fork(() -> performTask1());
+
+    var childTask2 = scope.fork(() -> performTask2());
+
+    var childTask3 = scope.fork(() -> performTask3());
+
+    scope.joinUntil(deadline);
+
+    scope.throwIfFailed();
+
+    String result1 = childTask1.get();
+    String result2 = childTask2.get();
+    String result3 = childTask3.get();
+}
+```
+
+Explanation:
+
+`StructuredTaskScope.ShutdownOnFailure()` creates a scope that coordinates child tasks and shuts down sibling tasks after a failure.
+
+`fork()` starts a child task within the scope.
+
+`joinUntil()` waits for child completion until the defined deadline.
+
+`throwIfFailed()` propagates a child-task failure to the parent.
+
+`get()` retrieves the result of a completed child task.
+
+The configured local demonstration divides work into:
+
+1. DATA_COLLECTION
+2. DATA_PROCESSING
+3. RESULT_GENERATION
+
+The child tasks use a simulated workload. They demonstrate execution coordination rather than performing actual research or data analysis.
+
+The project's historical Structured Concurrency test demonstrated 2,000 child tasks under one scope. This is not a claim that 2,000 independent HTTP clients were handled simultaneously.
+
+Java preview features must be enabled during compilation and execution.
+
+## 9.4 Redis Distributed Locking
+
+Source file:
+
+`service/DistributedLockService.java`
+
+Purpose:
+
+A distributed lock prevents multiple application instances from simultaneously acquiring the same protected resource lock.
+
+Redis key prefix:
+
+```text
+zaalima:lock:
+```
+
+Lock acquisition:
+
+```java
+Boolean acquired = redisTemplate.opsForValue()
+    .setIfAbsent(
+        lockKey,
+        ownerToken,
+        lockDuration
+    );
+```
+
+Explanation:
+
+- `setIfAbsent()` creates the lock only if the key does not already exist.
+- `ownerToken` uniquely identifies the lock owner.
+- `lockDuration` defines the lock expiration time.
+
+Lock release uses a Lua script:
+
+```lua
+if redis.call('get', KEYS[1]) == ARGV[1] then
+    return redis.call('del', KEYS[1])
+else
+    return 0
+end
+```
+
+Explanation:
+
+1. Redis checks the stored owner token.
+2. If the supplied token matches, Redis deletes the lock.
+3. If the token does not match, the release operation is rejected.
+
+This prevents one instance from deleting another instance's lock.
+
+The TTL provides automatic expiration if an owner stops running.
+
+Resilience4j integration:
+
+- Circuit Breaker protects Redis lock acquisition from repeated failures.
+- Bulkhead limits concurrent lock-acquisition calls.
+
+Limitations:
+
+Lock renewal and fencing-token mechanisms have not been implemented as part of this review scope.
+
+## 9.5 Load Balancing Implementation
+
+Source files:
+
+- `service/LoadBalancerService.java`
+- `entity/NodeMetrics.java`
+
+Purpose:
+
+The load balancer selects an eligible agent based on its utilization and available capacity.
+
+The current utilization model considers:
+
+- CPU utilization.
+- Memory utilization.
+- Active task count.
+
+The task-load percentage is:
+
+```text
+Task Load (%) =
+(Active Tasks / Maximum Concurrent Tasks) × 100
+```
+
+The weighted utilization score is:
+
+```text
+Utilization Score =
+0.5 × CPU Utilization
++
+0.3 × Memory Utilization
++
+0.2 × Task Load
+```
+
+The agent with the lowest eligible score is preferred.
+
+Example:
+
+| Metric | Agent 1 | Agent 2 |
+|---|---:|---:|
+| CPU utilization | 80% | 30% |
+| Memory utilization | 70% | 40% |
+| Task load | 80% | 20% |
+
+Agent 1 score:
+
+```text
+(0.5 × 80) + (0.3 × 70) + (0.2 × 80) = 77
+```
+
+Agent 2 score:
+
+```text
+(0.5 × 30) + (0.3 × 40) + (0.2 × 20) = 31
+```
+
+Agent 2 is preferred because it has the lower utilization score.
+
+The load balancer:
+
+1. Retrieves registered agents.
+2. Filters offline agents.
+3. Filters agents that have reached capacity.
+4. Calculates utilization scores.
+5. Sorts eligible agents by utilization.
+6. Attempts to reserve a task slot in Redis.
+7. Returns the selected agent after successful reservation.
+
+The current implementation is a foundational utilization-based load balancer, not a complete production scheduler with adaptive health checks, queue fairness or automatic recovery.
+
+# 10. TASK EXECUTION AND STATUS MANAGEMENT
+
+## 10.1 Task Submission
+
+The TaskController provides these endpoints:
+
+```http
+POST /api/agents/{agentId}/tasks
+POST /api/agents/tasks/auto
+GET /api/agents/tasks/{taskId}
+DELETE /api/agents/tasks/{taskId}
+```
+
+The first endpoint submits a task to a specified agent.
+
+The second endpoint requests automatic agent selection.
+
+The third retrieves task status.
+
+The fourth requests cancellation.
+
+## 10.2 Task Status Lifecycle
+
+The task lifecycle includes:
+
+```text
+QUEUED
+   |
+   v
+RUNNING
+   |
+   +--------------------+
+   |                    |
+   v                    v
+COMPLETED              FAILED
+```
+
+A task may also transition to `CANCELLED` if a valid cancellation is accepted.
+
+## 10.3 Task Resource Management
+
+The task execution workflow manages:
+
+- Local Semaphore permits.
+- Redis agent task-slot reservations.
+- Redis distributed locks.
+- Task status changes.
+- Execution Futures.
+
+The application attempts to release acquired resources when task execution completes or fails.
+
+The current remote execution path was added during Week 3. For the Week 1–2 review, Structured Concurrency should be explained using its local demonstration and tests. Remote Agent Runtime dispatch should be presented as later development.
+
+# 11. CONFIGURATION AND LOCAL EXECUTION
+
+## 11.1 Important Configuration Values
+
+| Property | Value | Meaning |
 |---|---|---|
-| `java.version` | `21` in `pom.xml` | Java language/runtime baseline |
-| Spring Boot | `4.2.0` in `pom.xml` | Framework version currently declared |
-| `task.max-concurrent` | `10` | Semaphore limit for concurrent tasks |
-| `task.structured.subtask-count` | `3` | Configured child-task count |
-| `spring.threads.virtual.enabled` | `true` | Enables Spring virtual-thread support |
-| `spring.grpc.server.port` | `9090` | gRPC port for the default instance |
+| `java.version` | 21 | Java runtime baseline |
+| Spring Boot | 4.2.0 | Current framework version |
+| `task.max-concurrent` | 10 | Local Semaphore concurrency limit |
+| `task.structured.subtask-count` | 3 | Configured child-task count |
+| `spring.threads.virtual.enabled` | true | Enables Spring Virtual Thread support |
+| `spring.grpc.server.port` | 9090 | Default internal gRPC port |
 | `spring.data.redis.host` | `${REDIS_HOST:localhost}` | Redis host |
-| `spring.data.redis.port` | `6379` | Redis port |
-| `app.security.api-token` | `${APP_API_TOKEN}` | API token supplied through environment |
+| `spring.data.redis.port` | 6379 | Redis port |
+| `app.security.api-token` | `${APP_API_TOKEN}` | Application API token |
 
-The Tomcat settings include a maximum connection configuration of 12,000 and an accept queue of 1,000. These are server configuration values, not evidence that the application has successfully processed 12,000 concurrent requests.
+The Tomcat configuration includes:
 
-### 8.2 Local services
+```properties
+server.tomcat.max-connections=12000
+server.tomcat.accept-count=1000
+```
 
-The supplied Docker Compose configuration defines two orchestrator instances and Redis:
-- Orchestrator instance 1: HTTP port `8080`, gRPC port `9090`.
-- Orchestrator instance 2: HTTP port `8081`, gRPC port `9091`.
-- Redis: port `6379`.
+These are server configuration values. They are not proof that the application has successfully processed 12,000 simultaneous requests.
 
-### 8.3 Run procedure
+## 11.2 Docker Compose Services
 
-1. Install a compatible JDK 21 distribution.
-2. Install Docker Desktop or a compatible Docker Engine with Compose.
-3. Set the required `APP_API_TOKEN` environment variable.
-4. Start the services using the repository's Docker Compose file.
-5. Confirm Redis and both application instances are running.
-6. Use the API guide and gRPC client tooling to exercise the endpoints.
-7. Stop the services after testing.
+The local environment consists of:
 
-The exact command and environment-variable syntax can vary by shell and operating system. The project README should be used alongside this review document for machine-specific setup.
+- Orchestrator 1
+- Orchestrator 2
+- Redis 7
 
-## 9. Testing and Verification
+Redis is configured with a named persistent volume.
+
+The orchestrator instances share the Redis service using the Docker Compose service hostname `redis`.
+
+# 12. IMPLEMENTATION AND DEMONSTRATION COMMANDS
+
+This section contains the commands used to demonstrate the Week 1 and Week 2 implementation during the review.
+
+All commands below use Windows PowerShell.
+
+## 12.1 Navigate to the Project
+
+```powershell
+cd "C:\Users\ramch\Desktop\Spring Boot\demo\zaalima-agent-orchestrator"
+```
+
+Verify the current branch and repository status:
+
+```powershell
+git status --short --branch
+git branch --show-current
+```
+
+## 12.2 Start Docker Services
+
+```powershell
+docker compose up -d
+```
+
+Check the running containers:
+
+```powershell
+docker compose ps
+```
+
+Check Redis connectivity:
+
+```powershell
+docker compose exec redis redis-cli ping
+```
+
+Expected result:
+
+```text
+PONG
+```
+
+## 12.3 Verify the Application Ports
+
+```powershell
+Test-NetConnection localhost -Port 18080
+
+Test-NetConnection localhost -Port 8083
+
+Test-NetConnection localhost -Port 6379
+```
+
+For gRPC:
+
+```powershell
+Test-NetConnection localhost -Port 19090
+
+Test-NetConnection localhost -Port 9091
+```
+
+## 12.4 Create REST Authentication Headers
+
+The `APP_API_TOKEN` environment variable must contain the same token used by the running containers.
+
+Do not expose the token in a screenshot, report or public repository.
+
+```powershell
+$base = "http://localhost:18080"
+
+$headers = @{
+    Authorization = "Bearer $env:APP_API_TOKEN"
+}
+```
+
+## 12.5 Demonstrate Agent Registration
+
+Generate a unique review agent ID:
+
+```powershell
+$agentId = "REVIEW-AGENT-" + (Get-Date -Format "yyyyMMddHHmmss")
+```
+
+Prepare the registration request:
+
+```powershell
+$body = @{
+    agentId = $agentId
+    agentName = "ReviewResearchAgent"
+    endpoint = "http://host.docker.internal:9001"
+} | ConvertTo-Json
+```
+
+Send the registration request:
+
+```powershell
+$registeredAgent = Invoke-RestMethod `
+    -Method Post `
+    -Uri "$base/api/agents" `
+    -Headers $headers `
+    -ContentType "application/json" `
+    -Body $body
+```
+
+Display the response:
+
+```powershell
+$registeredAgent | ConvertTo-Json -Depth 5
+```
+
+Expected behaviour:
+
+The application validates the request, creates the Agent entity, stores it in Redis and returns the registered agent.
+
+## 12.6 Retrieve Agent Details
+
+```powershell
+Invoke-RestMethod `
+    -Method Get `
+    -Uri "$base/api/agents/$agentId" `
+    -Headers $headers |
+    ConvertTo-Json -Depth 5
+```
+
+## 12.7 Retrieve All Registered Agents
+
+```powershell
+Invoke-RestMethod `
+    -Method Get `
+    -Uri "$base/api/agents" `
+    -Headers $headers |
+    ConvertTo-Json -Depth 5
+```
+
+## 12.8 Verify Agent Data in Redis
+
+Retrieve the agent JSON:
+
+```powershell
+docker compose exec redis redis-cli GET "zaalima:agents:$agentId"
+```
+
+Retrieve the registered agent index:
+
+```powershell
+docker compose exec redis redis-cli SMEMBERS zaalima:agents:index
+```
+
+Retrieve the task-slot counter:
+
+```powershell
+docker compose exec redis redis-cli GET "zaalima:agent-slots:$agentId"
+```
+
+Expected initial task-slot count:
+
+```text
+0
+```
+
+## 12.9 Demonstrate Shared State Across Orchestrators
+
+Retrieve the same agent through Orchestrator 2:
+
+```powershell
+$base2 = "http://localhost:8083"
+
+Invoke-RestMethod `
+    -Method Get `
+    -Uri "$base2/api/agents/$agentId" `
+    -Headers $headers |
+    ConvertTo-Json -Depth 5
+```
+
+Expected behaviour:
+
+The second orchestrator can retrieve an agent registered through the first because both use the same Redis service.
+
+This demonstrates shared-state access across the two application instances.
+
+## 12.10 Demonstrate Redis Pub/Sub
+
+Inspect recent application logs:
+
+```powershell
+docker compose logs --since 5m orchestrator-1 orchestrator-2 |
+    Select-String "Published Redis event|Received Redis event"
+```
+
+Expected log pattern:
+
+```text
+Published Redis event:
+{"eventType":"AGENT_REGISTERED",...}
+
+Received Redis event:
+{"eventType":"AGENT_REGISTERED",...}
+```
+
+The exact number of received messages depends on the number of active subscribers.
+
+## 12.11 Demonstrate Virtual Threads
+
+Compile the project:
+
+```powershell
+.\mvnw.cmd compile
+```
+
+Run the Virtual Thread demonstration:
+
+```powershell
+java -cp target\classes com.zaalima.orchestrator.executor.VirtualThreadDemo
+```
+
+Expected output should contain:
+
+```text
+Is Virtual: true
+```
+
+This demonstrates that the submitted operations execute on Virtual Threads.
+
+## 12.12 Run gRPC Integration Tests
+
+```powershell
+.\mvnw.cmd "-Dtest=AgentGrpcServiceIntegrationTest" test
+```
+
+The test class checks:
+
+- Successful gRPC registration.
+- Duplicate registration handling.
+- Missing-field validation.
+- Missing authentication rejection.
+- Invalid authentication-token rejection.
+
+## 12.13 Run Distributed Lock Tests
+
+```powershell
+.\mvnw.cmd "-Dtest=DistributedLockServiceTest" test
+```
+
+The tests cover:
+
+- Successful lock acquisition.
+- Rejection of competing acquisition.
+- Incorrect owner-token release rejection.
+- Correct owner-token release.
+- Expiration behaviour.
+- Resilience controls.
+
+## 12.14 Run Load Balancer Tests
+
+```powershell
+.\mvnw.cmd "-Dtest=LoadBalancerServiceTest" test
+```
+
+The tests demonstrate:
+
+- Selection of the least-utilized eligible agent.
+- Ignoring offline agents.
+- Ignoring agents at maximum task capacity.
+- Handling the absence of available agents.
+- Utilization-score calculation.
+
+## 12.15 Run Structured Concurrency Tests
+
+```powershell
+.\mvnw.cmd "-Dtest=StructuredConcurrencyTest" test
+```
+
+The tests cover:
+
+- Successful child-task execution.
+- Failure propagation.
+- Interruption handling.
+- Timeout handling.
+- Large child-task fan-out.
+
+A historical test completed 2,000 child tasks inside one Structured Concurrency scope.
+
+## 12.16 Run Task Cancellation Tests
+
+```powershell
+.\mvnw.cmd "-Dtest=TaskCancellationTest" test
+```
+
+The tests cover:
+
+- Cancelling a running task.
+- Avoiding cancellation of an already completed task.
+- Enforcing the configured local concurrency limit.
+- Releasing permits after cancellation.
+
+## 12.17 Run the Full Test Suite
+
+```powershell
+.\mvnw.cmd clean test
+```
+
+To create the packaged application:
+
+```powershell
+.\mvnw.cmd clean package
+```
+
+The full test suite requires the necessary application configuration and the Redis service used by integration tests.
+
+## 12.18 Inspect Application Logs
+
+```powershell
+docker compose logs --tail 150 orchestrator-1
+
+docker compose logs --tail 150 orchestrator-2
+
+docker compose logs --tail 100 redis
+```
+
+## 12.19 Stop the Environment
+
+```powershell
+docker compose down
+```
+
+The command stops and removes the containers and network. The named Redis volume is retained unless explicitly removed.
+
+Do not use `docker compose down -v` during the review unless you intentionally want to delete the Redis persistent volume.
+
+# 13. TESTING AND VERIFICATION
 
 The project contains automated tests for:
-- Spring application context startup.
-- Agent service behavior.
-- Redis distributed lock behavior.
-- Load-balancer behavior.
-- Structured Concurrency behavior.
-- Task cancellation behavior.
-- gRPC agent-registration integration.
 
-### 9.1 Reported test result
+- Spring application startup.
+- Agent service operations.
+- Redis distributed locking.
+- Load balancing.
+- Structured Concurrency.
+- Task cancellation.
+- gRPC agent registration.
 
-The developer previously ran the Maven test suite locally and reported:
+## 13.1 Historical Test Results for Week 1 and Week 2
+
+The Week 1–2 review documentation recorded the following test result:
 
 | Metric | Reported result |
 |---|---:|
@@ -271,133 +1319,217 @@ The developer previously ran the Maven test suite locally and reported:
 | Failures | 0 |
 | Errors | 0 |
 | Skipped | 0 |
-| Build result | `BUILD SUCCESS` |
+| Build result | BUILD SUCCESS |
 
-This is a previously reported local result, not a fresh test execution performed while preparing this document. Re-run the tests before the review if the source has changed.
+This was the reported test result at the earlier Week 1–2 review snapshot.
 
-### 9.2 Reported HTTP benchmark
+## 13.2 Later Test Results
 
-A local benchmark was previously reported with:
+After additional Week 3 Day 4 implementation, the complete regression suite was reported as:
+
+| Metric | Reported result |
+|---|---:|
+| Tests run | 35 |
+| Failures | 0 |
+| Errors | 0 |
+| Skipped | 0 |
+| Build result | BUILD SUCCESS |
+
+These later results should not be presented as the original Week 1–2 test count.
+
+## 13.3 HTTP Benchmark
+
+The previously reported local benchmark included:
+
 - 100 requests launched.
 - 100 successful responses.
-- 100 responses identified as virtual-thread responses.
+- 100 responses identified as Virtual Thread responses.
 - Peak observed concurrency: 100.
 - Client errors: 0.
 
-This demonstrates the reported 100-request local test only. It does not establish a 10,000-connection or 10,000-task benchmark.
+This proves the reported 100-request local benchmark only.
 
-### 9.3 Structured Concurrency test
+It does not demonstrate 10,000 simultaneous HTTP requests, 10,000 agent executions or 10,000 concurrent connections.
 
-A previous test run was reported to have completed 2,000 child tasks under one Structured Concurrency scope. This is a test result for that test scenario, not a claim that 2,000 independent HTTP clients or agent workflows were sustained simultaneously.
+## 13.4 Structured Concurrency Verification
 
-### 9.4 Redis coordination checks
+A previous test demonstrated 2,000 child tasks under one Structured Concurrency scope.
+
+This is evidence for that particular child-task test scenario, not a 2,000-client HTTP benchmark.
+
+## 13.5 Redis Locking Verification
 
 Previously reported checks include:
-- Two independent clients contending for a lock, with one successful acquisition.
-- A release attempt using the wrong owner token being rejected.
-- Release using the correct owner token succeeding.
-- Two independent subscribers receiving the same valid Pub/Sub event.
 
-These results should be supported with current console output or test reports during the review demonstration.
+- Two independent clients competing for a lock.
+- One client acquiring the lock successfully.
+- The second client being prevented from acquiring the same lock.
+- A wrong-owner release being rejected.
+- A correct-owner release succeeding.
 
-## 10. Week 1 & 2 Deliverables Assessment
+## 13.6 Redis Pub/Sub Verification
 
-| Planned area | Current implementation / evidence | Review position |
-|---|---|---|
-| Spring Boot backend and Java 21 | Maven project declares Java 21 and Spring Boot 4.2.0 | Implemented; confirm Spring Boot version difference against original brief |
-| Virtual Threads | Virtual-thread executor and Spring virtual-thread setting | Implemented |
-| REST agent registration | Agent controller and service | Implemented |
-| gRPC agent registration | Proto definition and gRPC service | Implemented |
-| Branch-management protocol | Protected `master` branch and active repository ruleset | Verified in repository settings |
-| Required signed commits | Active required-signatures rule; sampled commits verified | Verified for sampled commits |
-| Structured Concurrency | Task execution integration and tests | Implemented; preview API |
-| Redis Pub/Sub | Agent-registration publisher and subscriber listener | Basic plumbing implemented; subscriber business processing pending |
-| Redis distributed locking | TTL-based lock with owner-token checked Lua release | Implemented |
-| Foundational concurrency models | Virtual-thread and thread-comparison demonstrations | Implemented |
-| 10K concurrency benchmark | Not run on current laptop | Target not yet verified |
+Previously reported checks include two independent subscribers receiving the same valid agent-registration JSON event.
 
-## 11. GitHub Workflow and Repository Controls
+During the review, show current logs or test output wherever possible.
 
-The repository's default branch is `master`. The active ruleset named `Zaalima-Master-Branch-Protection` applies to `refs/heads/master` and includes:
+# 14. GITHUB WORKFLOW AND REPOSITORY CONTROLS
+
+Repository:
+
+https://github.com/rc-cherry29/zaalima-agent-orchestrator
+
+Default branch:
+
+`master`
+
+The repository uses a branch protection ruleset named `Zaalima-Master-Branch-Protection`.
+
+The ruleset includes:
+
 - Branch deletion protection.
 - Non-fast-forward update protection.
-- Required commit signatures.
+- Required signed commits.
 - No configured bypass actors.
 
-Sampled recent commits were reported as cryptographically verified. The ruleset and sampled commit checks were inspected previously; they should be rechecked if repository settings or collaborators change.
+The development checkpoint procedure is:
 
-The daily development checkpoint should include:
-1. Run the test suite.
-2. Review the changed files.
-3. Create a meaningful commit.
-4. Push to the remote repository.
-5. Verify that the remote commit SHA matches the local commit SHA.
-6. Record the commit ID and test result.
+1. Complete the implementation.
+2. Run the required tests.
+3. Inspect the modified files.
+4. Review the final Git diff.
+5. Create a meaningful signed commit.
+6. Push the commit to GitHub.
+7. Verify that the remote commit SHA matches the local SHA.
+8. Confirm that the working tree is clean.
+9. Record the commit ID and test result.
 
-## 12. Limitations and Current Scope
+For this project, the developer works individually. The project SOP permits direct commits to the default branch for solo development.
 
-The following limitations should be stated openly during the review:
+# 15. LIMITATIONS AND CURRENT SCOPE
 
-1. The 10,000-concurrent-connection target has not been benchmarked on the available laptop.
-2. The reported local HTTP benchmark covers 100 concurrent requests.
-3. Redis Pub/Sub subscriber currently logs events; application-specific event processing is pending.
-4. The project uses Java preview Structured Concurrency APIs, so runtime and compiler preview flags are required.
-5. The current load-balancing and distributed-locking implementation is a foundational demonstration, not a claim of production-grade fault tolerance.
-6. The current build uses Spring Boot 4.2.0 although the initial Week 1 description mentioned Spring Boot 3; confirm the expected version with the mentor.
-7. A Redis lock TTL is present, but lock renewal and fencing-token support are not claimed.
+The following limitations should be communicated honestly during the review.
 
-## 13. Future Scope
+1. The 10,000-concurrent-connection target has not been benchmarked on the available development laptop.
+2. The reported HTTP benchmark covers 100 requests.
+3. The Redis Pub/Sub subscriber currently logs received events; application-specific event processing is pending.
+4. Structured Concurrency uses Java preview APIs, requiring preview-feature support during compilation and execution.
+5. The load-balancing implementation is a foundational utilization-based approach rather than a complete production scheduler.
+6. The distributed lock has TTL and owner-token validation, but lock renewal and fencing-token support are not implemented.
+7. The project currently uses Spring Boot 4.2.0 although the initial project brief referred to Spring Boot 3.
+8. The current local testing environment is not equivalent to a production multi-machine high-availability deployment.
+9. Later remote Agent Runtime integration was implemented during Week 3 and should be distinguished from the original Week 1–2 scope.
 
-Possible future improvements, beyond the Week 1 & 2 review scope, include:
-- Durable event processing using Redis Streams or another message broker.
-- Better handling of node failure and task recovery.
-- Lock renewal and fencing tokens where required by the workload.
-- Configurable per-agent capacity and richer scheduling policies.
-- Metrics dashboards and repeatable load testing on dedicated infrastructure.
-- Deployment to a cloud or multi-machine test environment for higher concurrency experiments.
-- More end-to-end tests covering cross-node cancellation and failure scenarios.
+# 16. FUTURE SCOPE
 
-These are future enhancements, not completed Week 1 & 2 deliverables.
+Possible improvements include:
 
-## 14. Conclusion
+1. Durable event processing using Redis Streams or another message broker.
+2. Better handling of agent and orchestrator node failures.
+3. Task recovery and retry mechanisms.
+4. Lock renewal and fencing tokens.
+5. More advanced scheduling policies and configurable agent capacity.
+6. Metrics dashboards and observability.
+7. Repeatable high-concurrency testing in a dedicated environment.
+8. Deployment to a multi-machine or cloud environment.
+9. More end-to-end testing for distributed cancellation and failure scenarios.
+10. Production-grade security and secret management.
 
-The first two weeks established the core backend and distributed-coordination foundations for the High-Concurrency Autonomous Agent Orchestrator. The implementation includes Java 21 Virtual Thread support, REST and gRPC agent registration, Structured Concurrency-based task coordination, Redis-backed agent and task repositories, Redis Pub/Sub event publication, distributed locking and basic load balancing.
+These enhancements should be treated as future work unless they are implemented and verified.
 
-The project is appropriate to present as a fresher-level implementation because it demonstrates a broad set of relevant backend and concurrency concepts. The review should emphasize the working features and the evidence available, while clearly identifying the 10K benchmark and unfinished Pub/Sub event processing as limitations or future work.
+# 17. CONCLUSION
 
----
+The first two weeks established the core backend and distributed-coordination foundations for the High-Concurrency Autonomous Agent Orchestrator.
 
-## Appendix A — Key Source Locations
+Week 1 focused on the Java 21 Spring Boot application, Virtual Threads, REST APIs, gRPC and the layered backend architecture.
+
+Week 2 introduced Structured Concurrency, Redis-backed agent and task state, Redis Pub/Sub, distributed locking, utilization-based load balancing and task-slot reservation.
+
+Together, these components provide a foundation for coordinating concurrent autonomous-agent workloads across multiple orchestrator instances.
+
+The project demonstrates practical understanding of modern Java concurrency, backend API development, distributed state management and resource coordination.
+
+The review should emphasize implemented features and available test evidence while clearly distinguishing demonstrated results from performance targets and future enhancements.
+
+# APPENDIX A — IMPORTANT SOURCE FILES
 
 | Area | Source location |
 |---|---|
 | Application entry point | `src/main/java/com/zaalima/orchestrator/ZaalimaAgentOrchestratorApplication.java` |
-| Virtual-thread configuration | `config/VirtualThreadConfig.java` |
-| Task concurrency configuration | `config/TaskConcurrencyConfig.java` |
-| Agent REST API | `controller/AgentController.java` |
-| Task REST API | `controller/TaskController.java` |
-| Benchmark API | `controller/BenchmarkController.java` |
-| Agent service | `service/AgentService.java` |
-| Task execution | `service/TaskExecutionService.java` |
-| Load balancing | `service/LoadBalancerService.java` |
-| Distributed lock | `service/DistributedLockService.java` |
-| Agent Redis repository | `repository/AgentRepository.java` |
-| Task Redis repository | `repository/TaskRepository.java` |
+| Virtual Thread configuration | `src/main/java/com/zaalima/orchestrator/config/VirtualThreadConfig.java` |
+| Task concurrency configuration | `src/main/java/com/zaalima/orchestrator/config/TaskConcurrencyConfig.java` |
+| Redis configuration | `src/main/java/com/zaalima/orchestrator/config/RedisConfig.java` |
+| Security configuration | `src/main/java/com/zaalima/orchestrator/config/SecurityConfig.java` |
+| Agent REST API | `src/main/java/com/zaalima/orchestrator/controller/AgentController.java` |
+| Task REST API | `src/main/java/com/zaalima/orchestrator/controller/TaskController.java` |
+| Benchmark API | `src/main/java/com/zaalima/orchestrator/controller/BenchmarkController.java` |
+| Agent service | `src/main/java/com/zaalima/orchestrator/service/AgentService.java` |
+| Task execution | `src/main/java/com/zaalima/orchestrator/service/TaskExecutionService.java` |
+| Load balancing | `src/main/java/com/zaalima/orchestrator/service/LoadBalancerService.java` |
+| Node metrics | `src/main/java/com/zaalima/orchestrator/entity/NodeMetrics.java` |
+| Distributed lock | `src/main/java/com/zaalima/orchestrator/service/DistributedLockService.java` |
+| Agent Redis repository | `src/main/java/com/zaalima/orchestrator/repository/AgentRepository.java` |
+| Task Redis repository | `src/main/java/com/zaalima/orchestrator/repository/TaskRepository.java` |
 | gRPC service definition | `src/main/proto/agent_service.proto` |
-| gRPC implementation | `grpc/AgentGrpcService.java` |
-| Redis publisher | `messaging/AgentEventPublisher.java` |
-| Redis subscriber | `messaging/AgentEventSubscriber.java` |
+| gRPC implementation | `src/main/java/com/zaalima/orchestrator/grpc/AgentGrpcService.java` |
+| gRPC authentication | `src/main/java/com/zaalima/orchestrator/grpc/GrpcAuthenticationInterceptor.java` |
+| Redis publisher | `src/main/java/com/zaalima/orchestrator/messaging/AgentEventPublisher.java` |
+| Redis subscriber | `src/main/java/com/zaalima/orchestrator/messaging/AgentEventSubscriber.java` |
 | Application properties | `src/main/resources/application.properties` |
+| Docker configuration | `docker-compose.yml` |
+| Main Maven configuration | `pom.xml` |
 
-## Appendix B — Suggested Review Demonstration
+# APPENDIX B — SUGGESTED LIVE REVIEW DEMONSTRATION
 
-1. Show the project structure and explain the controller-service-repository flow.
-2. Register an agent through REST.
-3. Register an agent through gRPC.
-4. Show the agent record in Redis or retrieve it through the API.
-5. Submit a task and retrieve its status.
-6. Demonstrate automatic agent selection and task-slot reservation.
-7. Explain the distributed lock owner-token check.
-8. Show the Redis Pub/Sub registration event.
-9. Run the automated tests and show the current test report.
-10. Present the 100-request benchmark as the locally verified result and explain why the 10K target requires dedicated infrastructure.
+The following sequence is recommended for a practical review.
+
+| Order | Demonstration | What it proves |
+|---:|---|---|
+| 1 | Show project folder structure | Layered application architecture |
+| 2 | Show Spring Boot application entry point | Backend initialization |
+| 3 | Run VirtualThreadDemo | Virtual Thread execution |
+| 4 | Show TaskConcurrencyConfig | Semaphore-based concurrency control |
+| 5 | Register an agent through REST | Agent registration |
+| 6 | Retrieve agent information | REST retrieval |
+| 7 | Explain agent_service.proto and AgentGrpcService | gRPC implementation |
+| 8 | Run gRPC integration test | gRPC functionality and authentication |
+| 9 | Show agent records in Redis | Shared state storage |
+| 10 | Retrieve the agent from the second orchestrator | Shared state across instances |
+| 11 | Show Redis Pub/Sub logs | Event publishing and receiving |
+| 12 | Explain LoadBalancerService | Utilization-based agent selection |
+| 13 | Run DistributedLockServiceTest | Lock acquisition and owner validation |
+| 14 | Run LoadBalancerServiceTest | Agent-selection logic |
+| 15 | Run StructuredConcurrencyTest | Child-task coordination |
+| 16 | Explain task status management | Task lifecycle |
+| 17 | Run the full Maven test suite | Regression verification |
+| 18 | Explain limitations and future scope | Engineering awareness |
+
+# APPENDIX C — REVIEW PRESENTATION SCRIPT
+
+## Opening
+
+"My project is a High-Concurrency Autonomous Agent Orchestrator developed using Java 21, Spring Boot and Redis.
+
+The main objective is to register multiple autonomous agents, accept tasks, identify available agents and coordinate task execution efficiently.
+
+The project explores Virtual Threads and Structured Concurrency for concurrent execution, while Redis provides shared state and distributed coordination."
+
+## Week 1 Summary
+
+"During Week 1, I established the backend infrastructure using Java 21 and Spring Boot.
+
+I configured Virtual Threads for lightweight concurrent execution, developed REST APIs for agent registration and management, and implemented a gRPC service using Protocol Buffers.
+
+I also established separate controller, service and repository layers."
+
+## Week 2 Summary
+
+"During Week 2, I focused on distributed coordination and task management.
+
+I implemented Structured Concurrency for managing related child tasks, Redis-backed agent and task storage, Redis Pub/Sub event publication, distributed locking with owner-token validation and utilization-based load balancing.
+
+I also introduced atomic task-slot reservation to prevent agents from exceeding their configured concurrency capacity."
+
+## Final Summary
+
+"The first two development weeks established the backend and distributed-coordination foundation of the project. The next development stages build on these components to support multi-instance deployment, remote agent execution, improved reliability and higher concurrency testing."
